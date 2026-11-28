@@ -4,6 +4,11 @@ All notable changes to this project are documented in this file. The
 format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## Unreleased (lane entry; pm-assist allocates the version and heading)
+
+- **data fitting (additive):** `LinearSpline1d` and `QuadraticSpline1d` gain `interpolate_derivatives` (orders 0..=1 and 0..=2) and `interpolate_derivatives_with_callbacks` (call-back `out` is site-major, orders ascending, as for the cubic spline). Measured on oneMKL 2026.2 under WSL (Linux) ONLY: values exact, an interior call-back writing site-major reproduces the library result (3 new tests). UNMEASURED: ilp64, f32, Windows, macOS.
+- **lint hygiene (no behaviour change):** the 21 bare `#[allow(missing_docs)]` (one also `clippy::missing_safety_doc`) on the per-precision dispatch traits now carry a `reason`; 3 `non_*` allows remain, all in the generated `onemkl-sys/src/lib.rs`. ROADMAP W1c.
+
 ## 0.8.2 - 2026-11-28 (PM-allocated; docs only: no code change; written by pm-assist)
 
 - `SAFE-API-AUDIT-per-version.md`: the per-version table of the safe-API memory-safety audit. STATIC, NOT RUN: a read of the published `.crate` source of 25 versions (0.1.0 .. 0.6.11): every probed fn is UNCHECKED in every one (first affected 0.1.0, last affected 0.6.11); the runtime measurements are on oneMKL 2026.2 under WSL (Linux) only, at 0.6.8 = 0.6.11 (md5-identical) and 0.8.1. Yank of the affected versions is CireSnave's (board 528), decided by him, not by this change.

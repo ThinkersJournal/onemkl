@@ -1,16 +1,17 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 #![cfg(feature = "feast")]
 
-//! Verify FEAST CSR, banded, and generalized variants.
+//! Verify FEAST CSR, banded, and generalized (dense and CSR) variants.
 
 use approx::assert_abs_diff_eq;
 use num_complex::Complex64;
 
 use onemkl::UpLo;
 use onemkl::feast::{
-    eigh_complex_banded, eigh_complex_csr, eigh_real_banded, eigh_real_csr, gen_eigh_complex_dense,
-    gen_eigh_real_dense,
+    eigh_complex_banded, eigh_complex_csr, eigh_real_banded, eigh_real_csr, gen_eigh_complex_csr,
+    gen_eigh_complex_dense, gen_eigh_real_csr, gen_eigh_real_dense,
 };
+use onemkl_sys::MKL_INT;
 
 #[test]
 fn real_csr_diagonal() {
@@ -115,5 +116,163 @@ fn complex_generalized_dense() {
         gen_eigh_complex_dense::<Complex64>(UpLo::Upper, 2, &a, 2, &b, 2, 1.5, 2.5, 2).unwrap();
     assert_eq!(res.m, 2);
     assert_abs_diff_eq!(res.eigenvalues[0], 2.0, epsilon = 1e-8);
+    assert_abs_diff_eq!(res.eigenvalues[1], 2.0, epsilon = 1e-8);
+}
+
+/// Values, row pointer and column indices of a 1-based CSR matrix.
+type Csr = (Vec<f64>, Vec<MKL_INT>, Vec<MKL_INT>);
+
+/// 1-based upper-triangle CSR of the 3x3 tridiagonal `[-1, 2, -1]`
+/// matrix (eigenvalues `2 - √2`, `2`, `2 + √2`) and of `B = 2 I`.
+fn tridiagonal_and_two_identity() -> (Csr, Csr) {
+    let a = (
+        vec![2.0, -1.0, 2.0, -1.0, 2.0],
+        vec![1, 3, 5, 6],
+        vec![1, 2, 2, 3, 3],
+    );
+    let b = (vec![2.0, 2.0, 2.0], vec![1, 2, 3, 4], vec![1, 2, 3]);
+    (a, b)
+}
+
+#[test]
+fn real_generalized_csr() {
+    // A x = λ (2 I) x → λ = (2 - √2) / 2, 1, (2 + √2) / 2, ascending.
+    let ((sa, isa, jsa), (sb, isb, jsb)) = tridiagonal_and_two_identity();
+
+    let one = gen_eigh_real_csr::<f64>(
+        UpLo::Upper,
+        3,
+        &sa,
+        &isa,
+        &jsa,
+        &sb,
+        &isb,
+        &jsb,
+        0.9,
+        1.1,
+        3,
+    )
+    .unwrap();
+    assert_eq!(one.m, 1);
+    assert_abs_diff_eq!(one.eigenvalues[0], 1.0, epsilon = 1e-8);
+
+    let all = gen_eigh_real_csr::<f64>(
+        UpLo::Upper,
+        3,
+        &sa,
+        &isa,
+        &jsa,
+        &sb,
+        &isb,
+        &jsb,
+        0.0,
+        2.0,
+        3,
+    )
+    .unwrap();
+    assert_eq!(all.m, 3);
+    assert_eq!(all.eigenvectors.len(), 3 * 3);
+    let half_root_two = core::f64::consts::SQRT_2 / 2.0;
+    assert_abs_diff_eq!(all.eigenvalues[0], 1.0 - half_root_two, epsilon = 1e-8);
+    assert_abs_diff_eq!(all.eigenvalues[1], 1.0, epsilon = 1e-8);
+    assert_abs_diff_eq!(all.eigenvalues[2], 1.0 + half_root_two, epsilon = 1e-8);
+}
+
+#[test]
+fn real_generalized_csr_subspace_too_small_is_an_error() {
+    // Three eigenvalues in the interval, a subspace of one: FEAST reports
+    // info = 3 and the wrapper returns it instead of unusable values.
+    let ((sa, isa, jsa), (sb, isb, jsb)) = tridiagonal_and_two_identity();
+    let err = gen_eigh_real_csr::<f64>(
+        UpLo::Upper,
+        3,
+        &sa,
+        &isa,
+        &jsa,
+        &sb,
+        &isb,
+        &jsb,
+        0.0,
+        2.0,
+        1,
+    )
+    .unwrap_err();
+    assert!(
+        matches!(err, onemkl::Error::LapackComputationFailure { info: 3 }),
+        "{err:?}"
+    );
+}
+
+#[test]
+fn real_generalized_csr_rejects_malformed_b() {
+    let ((sa, isa, jsa), (sb, _, jsb)) = tridiagonal_and_two_identity();
+    // The row pointer of B ends past its three stored entries.
+    let isb: Vec<MKL_INT> = vec![1, 2, 3, 40];
+    assert!(
+        gen_eigh_real_csr::<f64>(
+            UpLo::Upper,
+            3,
+            &sa,
+            &isa,
+            &jsa,
+            &sb,
+            &isb,
+            &jsb,
+            0.0,
+            2.0,
+            3
+        )
+        .is_err()
+    );
+    // A row pointer of the wrong length.
+    let isb: Vec<MKL_INT> = vec![1, 2, 3];
+    assert!(
+        gen_eigh_real_csr::<f64>(
+            UpLo::Upper,
+            3,
+            &sa,
+            &isa,
+            &jsa,
+            &sb,
+            &isb,
+            &jsb,
+            0.0,
+            2.0,
+            3
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn complex_generalized_csr() {
+    // Hermitian A = [[2, 1+i], [1-i, 3]] (eigenvalues 1 and 4), B = 2 I:
+    // λ = 0.5 and 2. 1-based upper-triangular CSR.
+    let isa = vec![1, 3, 4];
+    let jsa = vec![1, 2, 2];
+    let sa = vec![
+        Complex64::new(2.0, 0.0),
+        Complex64::new(1.0, 1.0),
+        Complex64::new(3.0, 0.0),
+    ];
+    let isb = vec![1, 2, 3];
+    let jsb = vec![1, 2];
+    let sb = vec![Complex64::new(2.0, 0.0), Complex64::new(2.0, 0.0)];
+    let res = gen_eigh_complex_csr::<Complex64>(
+        UpLo::Upper,
+        2,
+        &sa,
+        &isa,
+        &jsa,
+        &sb,
+        &isb,
+        &jsb,
+        0.0,
+        3.0,
+        2,
+    )
+    .unwrap();
+    assert_eq!(res.m, 2);
+    assert_abs_diff_eq!(res.eigenvalues[0], 0.5, epsilon = 1e-8);
     assert_abs_diff_eq!(res.eigenvalues[1], 2.0, epsilon = 1e-8);
 }

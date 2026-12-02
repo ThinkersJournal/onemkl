@@ -8,7 +8,7 @@
 //!
 //! The wrappers below cover the standard problem `A x = λ x` for
 //! dense, sparse-CSR, and banded `A`, plus the generalized problem
-//! `A x = λ B x` for dense `A` / `B`. The reverse-communication
+//! `A x = λ B x` for dense and sparse-CSR `A` / `B`. The reverse-communication
 //! interface (`?feast_srci` / `?feast_hrci`) is not yet wrapped.
 
 use core::ffi::c_char;
@@ -667,6 +667,169 @@ pub fn gen_eigh_complex_dense<T: FeastComplex>(
     )
 }
 
+/// Real symmetric generalized CSR FEAST solver: solves `A x = λ B x`
+/// with `A` symmetric and `B` symmetric positive definite. Wraps
+/// `?feast_scsrgv`.
+///
+/// `sa`, `isa`, `jsa` and `sb`, `isb`, `jsb` are 1-based CSR storage of
+/// `A` and `B`; only the triangle selected by `uplo` is read from either.
+/// MKL rejects a `B` that is only semidefinite (non-zero `info`), so
+/// massless degrees of freedom must be reduced out of a modal problem
+/// first.
+///
+/// FEAST returns every eigenvalue in `[emin, emax]`, ascending, with
+/// their count `m`; it does not find "the `k` lowest". A caller that
+/// wants a fixed count widens the interval until `m` is large enough.
+/// `m0_estimate` must be at least the number of eigenvalues in the
+/// interval: if it is too small FEAST reports `info = 3`, surfaced as
+/// [`Error::LapackComputationFailure`], and the call can be repeated
+/// with a larger subspace.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "mirrors ?feast_scsrgv: two CSR triplets, the search interval and the subspace size"
+)]
+pub fn gen_eigh_real_csr<T: FeastReal>(
+    uplo: UpLo,
+    n: usize,
+    sa: &[T],
+    isa: &[MKL_INT],
+    jsa: &[MKL_INT],
+    sb: &[T],
+    isb: &[MKL_INT],
+    jsb: &[MKL_INT],
+    emin: T,
+    emax: T,
+    m0_estimate: usize,
+) -> Result<FeastResult<T, T>> {
+    check_gen_csr(n, (isa, jsa, sa.len()), (isb, jsb, sb.len()), m0_estimate)?;
+    let n_i: MKL_INT = n.try_into().map_err(|_| Error::DimensionOverflow)?;
+    let m0_i: MKL_INT = m0_estimate
+        .try_into()
+        .map_err(|_| Error::DimensionOverflow)?;
+    let mut fpm: [MKL_INT; 128] = [0; 128];
+    unsafe { sys::feastinit(fpm.as_mut_ptr()) };
+    let uplo_c: c_char = uplo.as_char() as c_char;
+    let mut epsout = T::zero();
+    let mut loop_count: MKL_INT = 0;
+    let mut m_actual: MKL_INT = 0;
+    let mut info: MKL_INT = 0;
+    let mut m0_inout: MKL_INT = m0_i;
+    let mut eigenvalues: Vec<T> = vec![T::zero(); m0_estimate];
+    let mut eigenvectors: Vec<T> = vec![T::zero(); n * m0_estimate];
+    let mut residuals: Vec<T> = vec![T::zero(); m0_estimate];
+
+    unsafe {
+        T::feast_csr_gen_real(
+            &uplo_c,
+            &n_i,
+            sa.as_ptr(),
+            isa.as_ptr(),
+            jsa.as_ptr(),
+            sb.as_ptr(),
+            isb.as_ptr(),
+            jsb.as_ptr(),
+            fpm.as_mut_ptr(),
+            &mut epsout,
+            &mut loop_count,
+            &emin,
+            &emax,
+            &mut m0_inout,
+            eigenvalues.as_mut_ptr(),
+            eigenvectors.as_mut_ptr(),
+            &mut m_actual,
+            residuals.as_mut_ptr(),
+            &mut info,
+        );
+    }
+    finish_real_result(
+        FeastStatus {
+            info,
+            m_actual,
+            epsout,
+            loop_count,
+        },
+        n,
+        eigenvalues,
+        eigenvectors,
+        residuals,
+    )
+}
+
+/// Complex Hermitian generalized CSR FEAST solver: solves
+/// `A x = λ B x` with `A` Hermitian and `B` Hermitian positive definite.
+/// Wraps `?feast_hcsrgv`. Storage and the meaning of `m0_estimate` are
+/// as for [`gen_eigh_real_csr`].
+#[allow(
+    clippy::too_many_arguments,
+    reason = "mirrors ?feast_hcsrgv: two CSR triplets, the search interval and the subspace size"
+)]
+pub fn gen_eigh_complex_csr<T: FeastComplex>(
+    uplo: UpLo,
+    n: usize,
+    sa: &[T],
+    isa: &[MKL_INT],
+    jsa: &[MKL_INT],
+    sb: &[T],
+    isb: &[MKL_INT],
+    jsb: &[MKL_INT],
+    emin: T::Real,
+    emax: T::Real,
+    m0_estimate: usize,
+) -> Result<FeastResult<T, T::Real>> {
+    check_gen_csr(n, (isa, jsa, sa.len()), (isb, jsb, sb.len()), m0_estimate)?;
+    let n_i: MKL_INT = n.try_into().map_err(|_| Error::DimensionOverflow)?;
+    let m0_i: MKL_INT = m0_estimate
+        .try_into()
+        .map_err(|_| Error::DimensionOverflow)?;
+    let mut fpm: [MKL_INT; 128] = [0; 128];
+    unsafe { sys::feastinit(fpm.as_mut_ptr()) };
+    let uplo_c: c_char = uplo.as_char() as c_char;
+    let mut epsout = T::Real::zero();
+    let mut loop_count: MKL_INT = 0;
+    let mut m_actual: MKL_INT = 0;
+    let mut info: MKL_INT = 0;
+    let mut m0_inout: MKL_INT = m0_i;
+    let mut eigenvalues: Vec<T::Real> = vec![T::Real::zero(); m0_estimate];
+    let mut eigenvectors: Vec<T> = vec![T::zero_complex(); n * m0_estimate];
+    let mut residuals: Vec<T::Real> = vec![T::Real::zero(); m0_estimate];
+
+    unsafe {
+        T::feast_csr_gen_complex(
+            &uplo_c,
+            &n_i,
+            sa.as_ptr(),
+            isa.as_ptr(),
+            jsa.as_ptr(),
+            sb.as_ptr(),
+            isb.as_ptr(),
+            jsb.as_ptr(),
+            fpm.as_mut_ptr(),
+            &mut epsout,
+            &mut loop_count,
+            &emin,
+            &emax,
+            &mut m0_inout,
+            eigenvalues.as_mut_ptr(),
+            eigenvectors.as_mut_ptr(),
+            &mut m_actual,
+            residuals.as_mut_ptr(),
+            &mut info,
+        );
+    }
+    finish_complex_result(
+        FeastStatus {
+            info,
+            m_actual,
+            epsout,
+            loop_count,
+        },
+        n,
+        eigenvalues,
+        eigenvectors,
+        residuals,
+    )
+}
+
 /// What a FEAST driver reports besides the buffers (`info`, the eigenvalue
 /// count found, the last residual norm and the refinement loop count).
 struct FeastStatus<R> {
@@ -881,12 +1044,47 @@ pub trait FeastReal: Copy + 'static {
         res: *mut Self,
         info: *mut MKL_INT,
     );
+
+    /// Raw `feast_csr_gen_real` call.
+    ///
+    /// # Safety
+    ///
+    /// `uplo` points to one `c_char` (`U`, `L` or `F`); `n` to one `MKL_INT` (matrix order, >= 1). `fpm` must point to the 128-entry FEAST parameter array (initialised with `feastinit`, entries editable as documented; **verified**: `feastinit` overwrote exactly entries 0..=127 of a 512-entry sentinel buffer and nothing beyond, oneMKL 2026.2, Linux x86_64) and is read and written. `epsout`, `loop_` and `m` each point to one writable scalar; `emin` and `emax` to one readable `Real` each (the search interval, `emin < emax`).
+    /// `sa`, `isa`, `jsa` and `sb`, `isb`, `jsb` each describe an `n x n` CSR matrix (1-based, as FEAST requires): `isa` / `isb` hold `n + 1` entries, `jsa` and `sa` `isa[n] - 1` entries, `jsb` and `sb` `isb[n] - 1` entries; only the triangle selected by `uplo` is read; `b` symmetric positive definite.
+    /// `m0` points to one `MKL_INT` (the initial subspace size, `1 <= m0 <= n`). `e` must be valid for writes of `m0` `Real` values; `x` for reads (initial guess when `fpm[4] == 1`) and writes of `n * m0` elements (column-major, leading dimension `n`); `res` for writes of `m0` `Real` values; `info` for one `MKL_INT`. None of the output buffers may overlap each other or the inputs.
+    /// On return `*info` holds the FEAST status (0 success; non-zero warnings/errors) and `*m` the number of eigenvalues found; only the first `*m` entries of `e`, `res` and the first `*m` columns of `x` are meaningful. The MKL library must be linked and usable.
+    /// Extents not listed as verified in this block are unverified (from MKL documentation).
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "mirrors the oneMKL C signature ?feast_scsrgv argument for argument"
+    )]
+    unsafe fn feast_csr_gen_real(
+        uplo: *const c_char,
+        n: *const MKL_INT,
+        sa: *const Self,
+        isa: *const MKL_INT,
+        jsa: *const MKL_INT,
+        sb: *const Self,
+        isb: *const MKL_INT,
+        jsb: *const MKL_INT,
+        fpm: *mut MKL_INT,
+        epsout: *mut Self,
+        loop_: *mut MKL_INT,
+        emin: *const Self,
+        emax: *const Self,
+        m0: *mut MKL_INT,
+        e: *mut Self,
+        x: *mut Self,
+        m: *mut MKL_INT,
+        res: *mut Self,
+        info: *mut MKL_INT,
+    );
 }
 
 macro_rules! impl_feast_real {
     ($ty:ty,
         syev=$syev:ident, scsrev=$scsrev:ident,
-        sbev=$sbev:ident, sygv=$sygv:ident
+        sbev=$sbev:ident, sygv=$sygv:ident, scsrgv=$scsrgv:ident
     ) => {
         impl FeastReal for $ty {
             fn zero() -> Self {
@@ -991,6 +1189,34 @@ macro_rules! impl_feast_real {
                     )
                 }
             }
+            unsafe fn feast_csr_gen_real(
+                uplo: *const c_char,
+                n: *const MKL_INT,
+                sa: *const Self,
+                isa: *const MKL_INT,
+                jsa: *const MKL_INT,
+                sb: *const Self,
+                isb: *const MKL_INT,
+                jsb: *const MKL_INT,
+                fpm: *mut MKL_INT,
+                epsout: *mut Self,
+                loop_: *mut MKL_INT,
+                emin: *const Self,
+                emax: *const Self,
+                m0: *mut MKL_INT,
+                e: *mut Self,
+                x: *mut Self,
+                m: *mut MKL_INT,
+                res: *mut Self,
+                info: *mut MKL_INT,
+            ) {
+                unsafe {
+                    sys::$scsrgv(
+                        uplo, n, sa, isa, jsa, sb, isb, jsb, fpm, epsout, loop_, emin, emax, m0, e,
+                        x, m, res, info,
+                    )
+                }
+            }
         }
     };
 }
@@ -1000,14 +1226,16 @@ impl_feast_real!(
     syev = sfeast_syev,
     scsrev = sfeast_scsrev,
     sbev = sfeast_sbev,
-    sygv = sfeast_sygv
+    sygv = sfeast_sygv,
+    scsrgv = sfeast_scsrgv
 );
 impl_feast_real!(
     f64,
     syev = dfeast_syev,
     scsrev = dfeast_scsrev,
     sbev = dfeast_sbev,
-    sygv = dfeast_sygv
+    sygv = dfeast_sygv,
+    scsrgv = dfeast_scsrgv
 );
 
 /// Complex scalar types supported by FEAST drivers.
@@ -1147,12 +1375,47 @@ pub trait FeastComplex: Copy + 'static {
         res: *mut Self::Real,
         info: *mut MKL_INT,
     );
+
+    /// Raw `feast_csr_gen_complex` call.
+    ///
+    /// # Safety
+    ///
+    /// `uplo` points to one `c_char` (`U`, `L` or `F`); `n` to one `MKL_INT` (matrix order, >= 1). `fpm` must point to the 128-entry FEAST parameter array (initialised with `feastinit`, entries editable as documented; **verified**: `feastinit` overwrote exactly entries 0..=127 of a 512-entry sentinel buffer and nothing beyond, oneMKL 2026.2, Linux x86_64) and is read and written. `epsout`, `loop_` and `m` each point to one writable scalar; `emin` and `emax` to one readable `Real` each (the real search interval, `emin < emax`).
+    /// `sa`, `isa`, `jsa` and `sb`, `isb`, `jsb` each describe an `n x n` Hermitian CSR matrix (1-based): `isa` / `isb` hold `n + 1` entries, `jsa` and `sa` `isa[n] - 1` entries, `jsb` and `sb` `isb[n] - 1` entries; only the triangle selected by `uplo` is read; `b` Hermitian positive definite.
+    /// `m0` points to one `MKL_INT` (the initial subspace size, `1 <= m0 <= n`). `e` must be valid for writes of `m0` `Real` values; `x` for reads (initial guess when `fpm[4] == 1`) and writes of `n * m0` elements (column-major, leading dimension `n`); `res` for writes of `m0` `Real` values; `info` for one `MKL_INT`. None of the output buffers may overlap each other or the inputs.
+    /// On return `*info` holds the FEAST status (0 success; non-zero warnings/errors) and `*m` the number of eigenvalues found; only the first `*m` entries of `e`, `res` and the first `*m` columns of `x` are meaningful. The MKL library must be linked and usable.
+    /// Extents not listed as verified in this block are unverified (from MKL documentation).
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "mirrors the oneMKL C signature ?feast_hcsrgv argument for argument"
+    )]
+    unsafe fn feast_csr_gen_complex(
+        uplo: *const c_char,
+        n: *const MKL_INT,
+        sa: *const Self,
+        isa: *const MKL_INT,
+        jsa: *const MKL_INT,
+        sb: *const Self,
+        isb: *const MKL_INT,
+        jsb: *const MKL_INT,
+        fpm: *mut MKL_INT,
+        epsout: *mut Self::Real,
+        loop_: *mut MKL_INT,
+        emin: *const Self::Real,
+        emax: *const Self::Real,
+        m0: *mut MKL_INT,
+        e: *mut Self::Real,
+        x: *mut Self,
+        m: *mut MKL_INT,
+        res: *mut Self::Real,
+        info: *mut MKL_INT,
+    );
 }
 
 macro_rules! impl_feast_complex {
     ($ty:ty, $real:ty,
         heev=$heev:ident, hcsrev=$hcsrev:ident,
-        hbev=$hbev:ident, hegv=$hegv:ident
+        hbev=$hbev:ident, hegv=$hegv:ident, hcsrgv=$hcsrgv:ident
     ) => {
         impl FeastComplex for $ty {
             type Real = $real;
@@ -1315,6 +1578,51 @@ macro_rules! impl_feast_complex {
                     )
                 }
             }
+            unsafe fn feast_csr_gen_complex(
+                uplo: *const c_char,
+                n: *const MKL_INT,
+                sa: *const Self,
+                isa: *const MKL_INT,
+                jsa: *const MKL_INT,
+                sb: *const Self,
+                isb: *const MKL_INT,
+                jsb: *const MKL_INT,
+                fpm: *mut MKL_INT,
+                epsout: *mut Self::Real,
+                loop_: *mut MKL_INT,
+                emin: *const Self::Real,
+                emax: *const Self::Real,
+                m0: *mut MKL_INT,
+                e: *mut Self::Real,
+                x: *mut Self,
+                m: *mut MKL_INT,
+                res: *mut Self::Real,
+                info: *mut MKL_INT,
+            ) {
+                unsafe {
+                    sys::$hcsrgv(
+                        uplo,
+                        n,
+                        sa.cast(),
+                        isa,
+                        jsa,
+                        sb.cast(),
+                        isb,
+                        jsb,
+                        fpm,
+                        epsout,
+                        loop_,
+                        emin,
+                        emax,
+                        m0,
+                        e,
+                        x.cast(),
+                        m,
+                        res,
+                        info,
+                    )
+                }
+            }
         }
     };
 }
@@ -1325,7 +1633,8 @@ impl_feast_complex!(
     heev = cfeast_heev,
     hcsrev = cfeast_hcsrev,
     hbev = cfeast_hbev,
-    hegv = cfeast_hegv
+    hegv = cfeast_hegv,
+    hcsrgv = cfeast_hcsrgv
 );
 impl_feast_complex!(
     Complex64,
@@ -1333,7 +1642,8 @@ impl_feast_complex!(
     heev = zfeast_heev,
     hcsrev = zfeast_hcsrev,
     hbev = zfeast_hbev,
-    hegv = zfeast_hegv
+    hegv = zfeast_hegv,
+    hcsrgv = zfeast_hcsrgv
 );
 
 /// FEAST requires `n >= 1` and `1 <= m0 <= n`; the eigenvector and
@@ -1344,5 +1654,29 @@ fn check_feast_dims(n: usize, m0: usize) -> Result<()> {
             "FEAST requires n >= 1 and 1 <= m0_estimate <= n",
         ));
     }
+    Ok(())
+}
+
+/// One 1-based CSR matrix as the generalized drivers take it: the row
+/// pointer, the column indices and the length of the value array.
+type CsrShape<'a> = (&'a [MKL_INT], &'a [MKL_INT], usize);
+
+/// The checks of the generalized CSR drivers: `A` and `B` are each an
+/// `n x n` 1-based CSR matrix whose value and index arrays agree in
+/// length, and the subspace fits the order.
+fn check_gen_csr(n: usize, a: CsrShape<'_>, b: CsrShape<'_>, m0: usize) -> Result<()> {
+    for (ptr, idx, values) in [a, b] {
+        if ptr.len() != n + 1 {
+            return Err(Error::InvalidArgument("isa and isb must have length n + 1"));
+        }
+        if idx.len() != values {
+            return Err(Error::InvalidArgument(
+                "jsa / sa and jsb / sb must have the same length",
+            ));
+        }
+    }
+    check_feast_dims(n, m0)?;
+    crate::util::validate_compressed(a.0, a.1, 1, n, n)?;
+    crate::util::validate_compressed(b.0, b.1, 1, n, n)?;
     Ok(())
 }

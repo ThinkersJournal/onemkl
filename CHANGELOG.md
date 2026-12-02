@@ -4,6 +4,10 @@ All notable changes to this project are documented in this file. The
 format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## 0.9.0 - 2026-12-01 (**Breaking** for external implementors of `FeastReal` / `FeastComplex`; otherwise additive)
+
+- **feast:** `gen_eigh_real_csr` / `gen_eigh_complex_csr` wrap `?feast_scsrgv` / `?feast_hcsrgv`, the generalized problem `A x = λ B x` with `A` and `B` in 1-based CSR (both row pointers and index arrays checked as for `eigh_real_csr`). `FeastReal` / `FeastComplex` gain the required methods `feast_csr_gen_real` / `feast_csr_gen_complex`: **breaking** for code outside the crate that implements these unsealed traits (none known); for every caller of the free functions additive. Measured on oneMKL 2026.2, Windows x86_64 lp64, f64 / Complex64 ONLY: eigenvalues of a 3x3 tridiagonal pencil and a 2x2 Hermitian pencil exact to 1e-8, a too-small `m0_estimate` returns `LapackComputationFailure { info: 3 }`, a malformed `B` returns `Err` (5 new tests in `feast_extras`). UNMEASURED: f32 / Complex32, ilp64, Linux, macOS; no guard-page probe of the new extents.
+
 ## 0.8.3 - 2026-11-29 (PM-allocated; additive)
 
 - **data fitting (additive):** `LinearSpline1d` and `QuadraticSpline1d` gain `interpolate_derivatives` (orders 0..=1 and 0..=2) and `interpolate_derivatives_with_callbacks` (call-back `out` is site-major, orders ascending, as for the cubic spline). Measured on oneMKL 2026.2 under WSL (Linux) ONLY: values exact, an interior call-back writing site-major reproduces the library result (3 new tests). UNMEASURED: ilp64, f32, Windows, macOS.

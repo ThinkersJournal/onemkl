@@ -4,6 +4,10 @@ All notable changes to this project are documented in this file. The
 format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## Unreleased (version allocated by pm-assist at gate time)
+
+- **feast:** `gen_eigh_real_banded` / `gen_eigh_complex_banded` wrap `?feast_sbgv` / `?feast_hbgv`, the generalized problem `A x = λ B x` with `A` and `B` in LAPACK band storage (`kla`/`lda`, `klb`/`ldb`). `FeastReal` / `FeastComplex` gain the required methods `feast_banded_gen_real` / `feast_banded_gen_complex`: **breaking** for code outside the crate that implements these unsealed traits (none known); for every caller of the free functions additive. Tests (f64 / Complex64): a 3x3 real pencil and a 2x2 Hermitian pencil, plus argument rejection. `kla` / `klb` of 0 are rejected: MKL `?feast_sbgv` with `klb = 0` died with SIGFPE (oneMKL 2026.2, WSL Linux), so a diagonal `B` is stored with one zero off-diagonal. UNMEASURED: f32 / Complex32, ilp64, Windows, macOS; no guard-page probe of the new extents.
+
 ## 0.9.2 - 2026-12-18 (allocated by pm-assist; onemkl-sys build fix for MKL 2026.3, not breaking)
 
 - **onemkl-sys:** builds against current oneMKL (2026.3); `build.rs` treats the C `FILE` stream type as opaque. New CI workflow `mkl-latest.yml` builds `onemkl-sys` against the newest apt MKL on sys changes and weekly.

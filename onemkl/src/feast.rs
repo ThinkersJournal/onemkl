@@ -667,6 +667,200 @@ pub fn gen_eigh_complex_dense<T: FeastComplex>(
     )
 }
 
+/// Real symmetric generalized banded FEAST solver: solves `A x = λ B x`
+/// with `A` symmetric and `B` symmetric positive definite, both in
+/// LAPACK band storage. Wraps `?feast_sbgv`.
+///
+/// `kla` / `klb` are the numbers of sub- (equivalently super-) diagonals
+/// of `A` / `B`, and `lda >= kla + 1`, `ldb >= klb + 1`. Storage for
+/// `uplo = Full` carries both triangles, so MKL then needs
+/// `lda >= 2 * kla + 1` (and likewise `ldb`); a smaller value is rejected
+/// by MKL through `info`. `kla` and `klb` must be at least 1 (a diagonal
+/// matrix is stored with one zero off-diagonal): `klb = 0` crashed MKL
+/// with SIGFPE when measured. Interval and `m0_estimate` semantics are as for
+/// [`gen_eigh_real_csr`].
+#[allow(
+    clippy::too_many_arguments,
+    reason = "mirrors ?feast_sbgv: two band matrices, the search interval and the subspace size"
+)]
+pub fn gen_eigh_real_banded<T: FeastReal>(
+    uplo: UpLo,
+    n: usize,
+    kla: usize,
+    a: &[T],
+    lda: usize,
+    klb: usize,
+    b: &[T],
+    ldb: usize,
+    emin: T,
+    emax: T,
+    m0_estimate: usize,
+) -> Result<FeastResult<T, T>> {
+    check_gen_banded(n, (kla, a.len(), lda), (klb, b.len(), ldb), m0_estimate)?;
+    let n_i: MKL_INT = n.try_into().map_err(|_| Error::DimensionOverflow)?;
+    let kla_i: MKL_INT = kla.try_into().map_err(|_| Error::DimensionOverflow)?;
+    let lda_i: MKL_INT = lda.try_into().map_err(|_| Error::DimensionOverflow)?;
+    let klb_i: MKL_INT = klb.try_into().map_err(|_| Error::DimensionOverflow)?;
+    let ldb_i: MKL_INT = ldb.try_into().map_err(|_| Error::DimensionOverflow)?;
+    let m0_i: MKL_INT = m0_estimate
+        .try_into()
+        .map_err(|_| Error::DimensionOverflow)?;
+    let mut fpm: [MKL_INT; 128] = [0; 128];
+    unsafe { sys::feastinit(fpm.as_mut_ptr()) };
+    let uplo_c: c_char = uplo.as_char() as c_char;
+    let mut epsout = T::zero();
+    let mut loop_count: MKL_INT = 0;
+    let mut m_actual: MKL_INT = 0;
+    let mut info: MKL_INT = 0;
+    let mut m0_inout: MKL_INT = m0_i;
+    let mut eigenvalues: Vec<T> = vec![T::zero(); m0_estimate];
+    let mut eigenvectors: Vec<T> = vec![T::zero(); n * m0_estimate];
+    let mut residuals: Vec<T> = vec![T::zero(); m0_estimate];
+
+    unsafe {
+        T::feast_banded_gen_real(
+            &uplo_c,
+            &n_i,
+            &kla_i,
+            a.as_ptr(),
+            &lda_i,
+            &klb_i,
+            b.as_ptr(),
+            &ldb_i,
+            fpm.as_mut_ptr(),
+            &mut epsout,
+            &mut loop_count,
+            &emin,
+            &emax,
+            &mut m0_inout,
+            eigenvalues.as_mut_ptr(),
+            eigenvectors.as_mut_ptr(),
+            &mut m_actual,
+            residuals.as_mut_ptr(),
+            &mut info,
+        );
+    }
+    finish_real_result(
+        FeastStatus {
+            info,
+            m_actual,
+            epsout,
+            loop_count,
+        },
+        n,
+        eigenvalues,
+        eigenvectors,
+        residuals,
+    )
+}
+
+/// Complex Hermitian generalized banded FEAST solver: solves
+/// `A x = λ B x` with `A` Hermitian and `B` Hermitian positive definite,
+/// both in LAPACK band storage. Wraps `?feast_hbgv`. Storage and the
+/// meaning of `m0_estimate` are as for [`gen_eigh_real_banded`].
+#[allow(
+    clippy::too_many_arguments,
+    reason = "mirrors ?feast_hbgv: two band matrices, the search interval and the subspace size"
+)]
+pub fn gen_eigh_complex_banded<T: FeastComplex>(
+    uplo: UpLo,
+    n: usize,
+    kla: usize,
+    a: &[T],
+    lda: usize,
+    klb: usize,
+    b: &[T],
+    ldb: usize,
+    emin: T::Real,
+    emax: T::Real,
+    m0_estimate: usize,
+) -> Result<FeastResult<T, T::Real>> {
+    check_gen_banded(n, (kla, a.len(), lda), (klb, b.len(), ldb), m0_estimate)?;
+    let n_i: MKL_INT = n.try_into().map_err(|_| Error::DimensionOverflow)?;
+    let kla_i: MKL_INT = kla.try_into().map_err(|_| Error::DimensionOverflow)?;
+    let lda_i: MKL_INT = lda.try_into().map_err(|_| Error::DimensionOverflow)?;
+    let klb_i: MKL_INT = klb.try_into().map_err(|_| Error::DimensionOverflow)?;
+    let ldb_i: MKL_INT = ldb.try_into().map_err(|_| Error::DimensionOverflow)?;
+    let m0_i: MKL_INT = m0_estimate
+        .try_into()
+        .map_err(|_| Error::DimensionOverflow)?;
+    let mut fpm: [MKL_INT; 128] = [0; 128];
+    unsafe { sys::feastinit(fpm.as_mut_ptr()) };
+    let uplo_c: c_char = uplo.as_char() as c_char;
+    let mut epsout = T::Real::zero();
+    let mut loop_count: MKL_INT = 0;
+    let mut m_actual: MKL_INT = 0;
+    let mut info: MKL_INT = 0;
+    let mut m0_inout: MKL_INT = m0_i;
+    let mut eigenvalues: Vec<T::Real> = vec![T::Real::zero(); m0_estimate];
+    let mut eigenvectors: Vec<T> = vec![T::zero_complex(); n * m0_estimate];
+    let mut residuals: Vec<T::Real> = vec![T::Real::zero(); m0_estimate];
+
+    unsafe {
+        T::feast_banded_gen_complex(
+            &uplo_c,
+            &n_i,
+            &kla_i,
+            a.as_ptr(),
+            &lda_i,
+            &klb_i,
+            b.as_ptr(),
+            &ldb_i,
+            fpm.as_mut_ptr(),
+            &mut epsout,
+            &mut loop_count,
+            &emin,
+            &emax,
+            &mut m0_inout,
+            eigenvalues.as_mut_ptr(),
+            eigenvectors.as_mut_ptr(),
+            &mut m_actual,
+            residuals.as_mut_ptr(),
+            &mut info,
+        );
+    }
+    finish_complex_result(
+        FeastStatus {
+            info,
+            m_actual,
+            epsout,
+            loop_count,
+        },
+        n,
+        eigenvalues,
+        eigenvectors,
+        residuals,
+    )
+}
+
+/// Argument checks shared by the generalized banded drivers: each band
+/// buffer holds `ld * n` elements with `ld >= kl + 1` and `kl < n`.
+fn check_gen_banded(
+    n: usize,
+    a: (usize, usize, usize),
+    b: (usize, usize, usize),
+    m0: usize,
+) -> Result<()> {
+    check_feast_dims(n, m0)?;
+    let (kla, alen, lda) = a;
+    let (klb, blen, ldb) = b;
+    // kla = 0 / klb = 0 (a purely diagonal band) is rejected: MKL's
+    // ?feast_sbgv raised SIGFPE for klb = 0 (measured, oneMKL 2026.2,
+    // Linux); store a diagonal matrix with one zero off-diagonal instead.
+    if kla == 0 || klb == 0 || kla >= n || klb >= n || lda < kla + 1 || ldb < klb + 1 {
+        return Err(Error::InvalidArgument(
+            "need 1 <= kla, klb < n and lda >= kla + 1, ldb >= klb + 1",
+        ));
+    }
+    if lda.checked_mul(n).is_none_or(|need| alen < need) {
+        return Err(Error::InvalidArgument("A buffer is smaller than lda * n"));
+    }
+    if ldb.checked_mul(n).is_none_or(|need| blen < need) {
+        return Err(Error::InvalidArgument("B buffer is smaller than ldb * n"));
+    }
+    Ok(())
+}
+
 /// Real symmetric generalized CSR FEAST solver: solves `A x = λ B x`
 /// with `A` symmetric and `B` symmetric positive definite. Wraps
 /// `?feast_scsrgv`.
@@ -1011,6 +1205,41 @@ pub trait FeastReal: Copy + 'static {
         info: *mut MKL_INT,
     );
 
+    /// Raw `feast_banded_gen_real` call.
+    ///
+    /// # Safety
+    ///
+    /// `uplo` points to one `c_char` (`U`, `L` or `F`); `n` to one `MKL_INT` (matrix order, >= 1). `fpm` must point to the 128-entry FEAST parameter array (initialised with `feastinit`) and is read and written. `epsout`, `loop_` and `m` each point to one writable scalar; `emin` and `emax` to one readable `Real` each (the search interval, `emin < emax`).
+    /// `a` and `b` must be valid for reads of `lda * n` and `ldb * n` elements in LAPACK band storage with `kla` / `klb` (pointed to) super/sub-diagonals, `lda >= kla + 1`, `ldb >= klb + 1`; `b` positive definite.
+    /// `m0` points to one `MKL_INT` (the initial subspace size, `1 <= m0 <= n`). `e` must be valid for writes of `m0` `Real` values; `x` for reads (initial guess when `fpm[4] == 1`) and writes of `n * m0` elements (column-major, leading dimension `n`); `res` for writes of `m0` `Real` values; `info` for one `MKL_INT`. None of the output buffers may overlap each other or the inputs.
+    /// On return `*info` holds the FEAST status and `*m` the number of eigenvalues found; only the first `*m` entries of `e`, `res` and the first `*m` columns of `x` are meaningful. The MKL library must be linked and usable.
+    /// Extents are unverified (from MKL documentation; no guard-page probe).
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "mirrors the oneMKL C signature ?feast_sbgv argument for argument"
+    )]
+    unsafe fn feast_banded_gen_real(
+        uplo: *const c_char,
+        n: *const MKL_INT,
+        kla: *const MKL_INT,
+        a: *const Self,
+        lda: *const MKL_INT,
+        klb: *const MKL_INT,
+        b: *const Self,
+        ldb: *const MKL_INT,
+        fpm: *mut MKL_INT,
+        epsout: *mut Self,
+        loop_: *mut MKL_INT,
+        emin: *const Self,
+        emax: *const Self,
+        m0: *mut MKL_INT,
+        e: *mut Self,
+        x: *mut Self,
+        m: *mut MKL_INT,
+        res: *mut Self,
+        info: *mut MKL_INT,
+    );
+
     /// Raw `feast_dense_gen_real` call.
     ///
     /// # Safety
@@ -1084,7 +1313,7 @@ pub trait FeastReal: Copy + 'static {
 macro_rules! impl_feast_real {
     ($ty:ty,
         syev=$syev:ident, scsrev=$scsrev:ident,
-        sbev=$sbev:ident, sygv=$sygv:ident, scsrgv=$scsrgv:ident
+        sbev=$sbev:ident, sbgv=$sbgv:ident, sygv=$sygv:ident, scsrgv=$scsrgv:ident
     ) => {
         impl FeastReal for $ty {
             fn zero() -> Self {
@@ -1163,6 +1392,34 @@ macro_rules! impl_feast_real {
                     )
                 }
             }
+            unsafe fn feast_banded_gen_real(
+                uplo: *const c_char,
+                n: *const MKL_INT,
+                kla: *const MKL_INT,
+                a: *const Self,
+                lda: *const MKL_INT,
+                klb: *const MKL_INT,
+                b: *const Self,
+                ldb: *const MKL_INT,
+                fpm: *mut MKL_INT,
+                epsout: *mut Self,
+                loop_: *mut MKL_INT,
+                emin: *const Self,
+                emax: *const Self,
+                m0: *mut MKL_INT,
+                e: *mut Self,
+                x: *mut Self,
+                m: *mut MKL_INT,
+                res: *mut Self,
+                info: *mut MKL_INT,
+            ) {
+                unsafe {
+                    sys::$sbgv(
+                        uplo, n, kla, a, lda, klb, b, ldb, fpm, epsout, loop_, emin, emax, m0, e,
+                        x, m, res, info,
+                    )
+                }
+            }
             unsafe fn feast_dense_gen_real(
                 uplo: *const c_char,
                 n: *const MKL_INT,
@@ -1226,6 +1483,7 @@ impl_feast_real!(
     syev = sfeast_syev,
     scsrev = sfeast_scsrev,
     sbev = sfeast_sbev,
+    sbgv = sfeast_sbgv,
     sygv = sfeast_sygv,
     scsrgv = sfeast_scsrgv
 );
@@ -1234,6 +1492,7 @@ impl_feast_real!(
     syev = dfeast_syev,
     scsrev = dfeast_scsrev,
     sbev = dfeast_sbev,
+    sbgv = dfeast_sbgv,
     sygv = dfeast_sygv,
     scsrgv = dfeast_scsrgv
 );
@@ -1343,6 +1602,41 @@ pub trait FeastComplex: Copy + 'static {
         info: *mut MKL_INT,
     );
 
+    /// Raw `feast_banded_gen_complex` call.
+    ///
+    /// # Safety
+    ///
+    /// `uplo` points to one `c_char` (`U`, `L` or `F`); `n` to one `MKL_INT` (matrix order, >= 1). `fpm` must point to the 128-entry FEAST parameter array (initialised with `feastinit`) and is read and written. `epsout`, `loop_` and `m` each point to one writable scalar; `emin` and `emax` to one readable `Real` each (the search interval, `emin < emax`).
+    /// `a` and `b` must be valid for reads of `lda * n` and `ldb * n` elements in LAPACK band storage with `kla` / `klb` (pointed to) super/sub-diagonals, `lda >= kla + 1`, `ldb >= klb + 1`; `b` positive definite.
+    /// `m0` points to one `MKL_INT` (the initial subspace size, `1 <= m0 <= n`). `e` must be valid for writes of `m0` `Real` values; `x` for reads (initial guess when `fpm[4] == 1`) and writes of `n * m0` elements (column-major, leading dimension `n`); `res` for writes of `m0` `Real` values; `info` for one `MKL_INT`. None of the output buffers may overlap each other or the inputs.
+    /// On return `*info` holds the FEAST status and `*m` the number of eigenvalues found; only the first `*m` entries of `e`, `res` and the first `*m` columns of `x` are meaningful. The MKL library must be linked and usable.
+    /// Extents are unverified (from MKL documentation; no guard-page probe).
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "mirrors the oneMKL C signature ?feast_hbgv argument for argument"
+    )]
+    unsafe fn feast_banded_gen_complex(
+        uplo: *const c_char,
+        n: *const MKL_INT,
+        kla: *const MKL_INT,
+        a: *const Self,
+        lda: *const MKL_INT,
+        klb: *const MKL_INT,
+        b: *const Self,
+        ldb: *const MKL_INT,
+        fpm: *mut MKL_INT,
+        epsout: *mut Self::Real,
+        loop_: *mut MKL_INT,
+        emin: *const Self::Real,
+        emax: *const Self::Real,
+        m0: *mut MKL_INT,
+        e: *mut Self::Real,
+        x: *mut Self,
+        m: *mut MKL_INT,
+        res: *mut Self::Real,
+        info: *mut MKL_INT,
+    );
+
     /// Raw `feast_dense_gen_complex` call.
     ///
     /// # Safety
@@ -1415,7 +1709,7 @@ pub trait FeastComplex: Copy + 'static {
 macro_rules! impl_feast_complex {
     ($ty:ty, $real:ty,
         heev=$heev:ident, hcsrev=$hcsrev:ident,
-        hbev=$hbev:ident, hegv=$hegv:ident, hcsrgv=$hcsrgv:ident
+        hbev=$hbev:ident, hbgv=$hbgv:ident, hegv=$hegv:ident, hcsrgv=$hcsrgv:ident
     ) => {
         impl FeastComplex for $ty {
             type Real = $real;
@@ -1537,6 +1831,51 @@ macro_rules! impl_feast_complex {
                     )
                 }
             }
+            unsafe fn feast_banded_gen_complex(
+                uplo: *const c_char,
+                n: *const MKL_INT,
+                kla: *const MKL_INT,
+                a: *const Self,
+                lda: *const MKL_INT,
+                klb: *const MKL_INT,
+                b: *const Self,
+                ldb: *const MKL_INT,
+                fpm: *mut MKL_INT,
+                epsout: *mut Self::Real,
+                loop_: *mut MKL_INT,
+                emin: *const Self::Real,
+                emax: *const Self::Real,
+                m0: *mut MKL_INT,
+                e: *mut Self::Real,
+                x: *mut Self,
+                m: *mut MKL_INT,
+                res: *mut Self::Real,
+                info: *mut MKL_INT,
+            ) {
+                unsafe {
+                    sys::$hbgv(
+                        uplo,
+                        n,
+                        kla,
+                        a.cast(),
+                        lda,
+                        klb,
+                        b.cast(),
+                        ldb,
+                        fpm,
+                        epsout,
+                        loop_,
+                        emin,
+                        emax,
+                        m0,
+                        e,
+                        x.cast(),
+                        m,
+                        res,
+                        info,
+                    )
+                }
+            }
             unsafe fn feast_dense_gen_complex(
                 uplo: *const c_char,
                 n: *const MKL_INT,
@@ -1633,6 +1972,7 @@ impl_feast_complex!(
     heev = cfeast_heev,
     hcsrev = cfeast_hcsrev,
     hbev = cfeast_hbev,
+    hbgv = cfeast_hbgv,
     hegv = cfeast_hegv,
     hcsrgv = cfeast_hcsrgv
 );
@@ -1642,6 +1982,7 @@ impl_feast_complex!(
     heev = zfeast_heev,
     hcsrev = zfeast_hcsrev,
     hbev = zfeast_hbev,
+    hbgv = zfeast_hbgv,
     hegv = zfeast_hegv,
     hcsrgv = zfeast_hcsrgv
 );

@@ -4,7 +4,7 @@ All notable changes to this project are documented in this file. The
 format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
-## Unreleased
+## 0.9.2 - 2026-12-18 (allocated by pm-assist; onemkl-sys build fix for MKL 2026.3, not breaking)
 
 - **onemkl-sys:** builds against current oneMKL (2026.3); `build.rs` treats the C `FILE` stream type as opaque. New CI workflow `mkl-latest.yml` builds `onemkl-sys` against the newest apt MKL on sys changes and weekly.
 

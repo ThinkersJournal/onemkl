@@ -1,8 +1,7 @@
 name: MKL latest headers
 
 # onemkl-sys regenerates its bindings from the MKL headers at build time, so a
-# new oneMKL release can break the build without any change here (2026.3 added
-# `MKL_Set_Message_Stream(FILE *)`, which broke 0.8.1 and 0.9.0 on Ubuntu).
+# new oneMKL release can change what it must handle without any change here.
 # This job builds the sys crate against whatever the Intel apt repo ships today,
 # on every change to the sys crate and weekly.
 

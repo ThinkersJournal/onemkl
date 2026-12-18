@@ -379,8 +379,13 @@ impl Config {
             .allowlist_file(".*[/\\\\]wrapper\\.h")
             .allowlist_file(".*[/\\\\]mkl[_a-z0-9]*\\.h")
             .allowlist_file(".*[/\\\\]i_malloc\\.h")
-            .blocklist_type("FILE")
-            .blocklist_type("__.*")
+            // oneMKL 2026.3 declares `MKL_Set_Message_Stream(FILE *)`, so bindgen
+            // pulls in glibc's `_IO_FILE` and its `__off_t` / `__uint64_t` /
+            // `__BindgenBitfieldUnit` dependencies. Blocklisting `FILE` or `__.*`
+            // leaves those names unresolved, so keep them and make the stream
+            // type opaque: MKL only takes a `FILE *`, never looks inside.
+            .opaque_type("_IO_FILE")
+            .opaque_type("FILE")
             .blocklist_function("__.*");
 
         if let Ok(extra) = env::var("ONEMKL_SYS_BINDGEN_EXTRA_CLANG_ARGS") {

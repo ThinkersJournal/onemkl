@@ -4,6 +4,10 @@ All notable changes to this project are documented in this file. The
 format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+- **onemkl-sys build fix (0.8.1 and 0.9.0 do not build against oneMKL 2026.3 headers):** 2026.3 declares `MKL_Set_Message_Stream(FILE *)`, so bindgen emitted glibc's `_IO_FILE`, and the `FILE` / `__.*` type blocklists removed the `__off_t`, `__off64_t` and `FILE` names it needs (E0425). `build.rs` now makes `_IO_FILE` / `FILE` opaque and no longer blocklists `__.*` types. Measured: v0.9.0 fails and this branch builds, both against the pip `mkl-include` 2026.3.0 headers with bindgen 0.73.2, clang 18, Ubuntu 24.04 (WSL); oneMKL 2026.2.1 headers build either way. UNMEASURED: the Ubuntu 26.04 runner and apt 2026.3.0-543 (CI leg added: `mkl-latest.yml`), Windows, macOS. New CI workflow `mkl-latest.yml` builds `onemkl-sys` against the newest apt MKL on sys changes and weekly.
+
 ## 0.9.1 - 2026-12-17 (allocated by pm-assist)
 
 - CI: the `deny` job runs cargo-deny from the checksummed release binary of CodeRipper's composite action (no Docker Hub pull).

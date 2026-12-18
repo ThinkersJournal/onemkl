@@ -8,8 +8,9 @@ use num_complex::Complex64;
 
 use onemkl::UpLo;
 use onemkl::feast::{
-    eigh_complex_banded, eigh_complex_csr, eigh_real_banded, eigh_real_csr, gen_eigh_complex_csr,
-    gen_eigh_complex_dense, gen_eigh_real_csr, gen_eigh_real_dense,
+    eigh_complex_banded, eigh_complex_csr, eigh_real_banded, eigh_real_csr,
+    gen_eigh_complex_banded, gen_eigh_complex_csr, gen_eigh_complex_dense, gen_eigh_real_banded,
+    gen_eigh_real_csr, gen_eigh_real_dense,
 };
 use onemkl_sys::MKL_INT;
 
@@ -275,4 +276,50 @@ fn complex_generalized_csr() {
     assert_eq!(res.m, 2);
     assert_abs_diff_eq!(res.eigenvalues[0], 0.5, epsilon = 1e-8);
     assert_abs_diff_eq!(res.eigenvalues[1], 2.0, epsilon = 1e-8);
+}
+
+#[test]
+fn real_generalized_banded() {
+    // A = tridiag(-1, 2, -1) (kla = 1, upper band), B = 2 I (klb = 0):
+    // λ = (2 - √2) / 2, 1, (2 + √2) / 2.
+    let a = vec![0.0_f64, 2.0, -1.0, 2.0, -1.0, 2.0];
+    let b = vec![0.0_f64, 2.0, 0.0, 2.0, 0.0, 2.0];
+    let res = gen_eigh_real_banded::<f64>(UpLo::Upper, 3, 1, &a, 2, 1, &b, 2, 0.9, 1.1, 3).unwrap();
+    assert_eq!(res.m, 1);
+    assert_abs_diff_eq!(res.eigenvalues[0], 1.0, epsilon = 1e-8);
+}
+
+#[test]
+fn complex_generalized_banded() {
+    // Hermitian [[2, 1+i], [1-i, 3]] (eigenvalues 1 and 4) with B = 2 I:
+    // λ = 0.5 and 2.
+    let a = vec![
+        Complex64::new(0.0, 0.0),
+        Complex64::new(2.0, 0.0),
+        Complex64::new(1.0, 1.0),
+        Complex64::new(3.0, 0.0),
+    ];
+    let z = Complex64::new(0.0, 0.0);
+    let d = Complex64::new(2.0, 0.0);
+    let b = vec![z, d, z, d];
+    let res = gen_eigh_complex_banded::<Complex64>(UpLo::Upper, 2, 1, &a, 2, 1, &b, 2, 1.5, 2.5, 2)
+        .unwrap();
+    assert_eq!(res.m, 1);
+    assert_abs_diff_eq!(res.eigenvalues[0], 2.0, epsilon = 1e-8);
+}
+
+#[test]
+fn generalized_banded_rejects_bad_arguments() {
+    let a = vec![0.0_f64, 2.0, -1.0, 2.0, -1.0, 2.0];
+    let b = vec![2.0_f64, 2.0, 2.0];
+    // B buffer shorter than ldb * n.
+    assert!(
+        gen_eigh_real_banded::<f64>(UpLo::Upper, 3, 1, &a, 2, 0, &b[..2], 1, 0.9, 1.1, 3).is_err()
+    );
+    // klb = 0 (MKL raises SIGFPE on it) is rejected before the call.
+    assert!(gen_eigh_real_banded::<f64>(UpLo::Upper, 3, 1, &a, 2, 0, &b, 1, 0.9, 1.1, 3).is_err());
+    // klb >= n.
+    assert!(gen_eigh_real_banded::<f64>(UpLo::Upper, 3, 1, &a, 2, 3, &b, 4, 0.9, 1.1, 3).is_err());
+    // ldb < klb + 1.
+    assert!(gen_eigh_real_banded::<f64>(UpLo::Upper, 3, 1, &a, 2, 1, &b, 1, 0.9, 1.1, 3).is_err());
 }

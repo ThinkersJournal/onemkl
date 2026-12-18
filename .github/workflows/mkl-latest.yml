@@ -1,0 +1,47 @@
+name: MKL latest headers
+
+# onemkl-sys regenerates its bindings from the MKL headers at build time, so a
+# new oneMKL release can change what it must handle without any change here.
+# This job builds the sys crate against whatever the Intel apt repo ships today,
+# on every change to the sys crate and weekly.
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "onemkl-sys/**"
+      - ".github/workflows/mkl-latest.yml"
+  push:
+    branches: [main]
+    paths:
+      - "onemkl-sys/**"
+      - ".github/workflows/mkl-latest.yml"
+  schedule:
+    - cron: "17 5 * * 1"
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  sys-latest-mkl:
+    name: onemkl-sys bindgen (latest apt MKL, Ubuntu)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install Rust
+        run: rustup toolchain install stable --profile minimal --no-self-update
+      - name: Install latest Intel oneAPI MKL and libclang (no cache on purpose)
+        run: |
+          wget -qO- https://apt.repos.intel.com/intel-gpg-keys/GPG-PUB-KEY-INTEL-SW-PRODUCTS.PUB | sudo gpg --dearmor -o /usr/share/keyrings/oneapi-archive-keyring.gpg
+          echo "deb [signed-by=/usr/share/keyrings/oneapi-archive-keyring.gpg] https://apt.repos.intel.com/oneapi all main" | sudo tee /etc/apt/sources.list.d/oneAPI.list
+          sudo apt-get update
+          sudo apt-get install -y intel-oneapi-mkl-devel libclang-dev
+          dpkg-query -W intel-oneapi-mkl-devel | tee -a "$GITHUB_STEP_SUMMARY"
+          clang --version 2>&1 | head -1 | tee -a "$GITHUB_STEP_SUMMARY" || true
+      - name: cargo build -p onemkl-sys (bindgen from the installed headers)
+        run: |
+          source /opt/intel/oneapi/setvars.sh
+          cargo build -p onemkl-sys

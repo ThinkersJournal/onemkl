@@ -694,6 +694,188 @@ impl<T: FftScalar> Drop for RealFftPlan<T> {
     }
 }
 
+// =====================================================================
+// RealPackedFftPlan — 1-D real-to-real packed formats (CCS / PACK / PERM)
+// =====================================================================
+
+/// Packed storage of a 1-D real-input spectrum, as MKL's `DFTI_PACKED_FORMAT`.
+///
+/// For an `n`-point transform with spectrum `X[k] = re[k] + i im[k]`:
+///
+/// - [`Ccs`](PackedFormat::Ccs): `re0, 0, re1, im1, re2, im2, ...`, i.e.
+///   the CCE complex array flattened to `2 * (n / 2 + 1)` reals (the
+///   imaginary part of `X[0]`, and of `X[n/2]` for even `n`, is stored as 0).
+/// - [`Pack`](PackedFormat::Pack): `re0, re1, im1, re2, im2, ...` and
+///   `re[n/2]` last for even `n`; `n` reals.
+/// - [`Perm`](PackedFormat::Perm): as `Pack`, but for even `n` the value
+///   `re[n/2]` is stored second: `re0, re[n/2], re1, im1, ...`; `n` reals.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PackedFormat {
+    /// `DFTI_CCS_FORMAT`.
+    Ccs,
+    /// `DFTI_PACK_FORMAT`.
+    Pack,
+    /// `DFTI_PERM_FORMAT`.
+    Perm,
+}
+
+impl PackedFormat {
+    fn as_dfti(self) -> sys::DFTI_CONFIG_VALUE::Type {
+        match self {
+            Self::Ccs => sys::DFTI_CONFIG_VALUE::DFTI_CCS_FORMAT,
+            Self::Pack => sys::DFTI_CONFIG_VALUE::DFTI_PACK_FORMAT,
+            Self::Perm => sys::DFTI_CONFIG_VALUE::DFTI_PERM_FORMAT,
+        }
+    }
+
+    /// Number of reals in the packed spectrum of an `n`-point real transform.
+    #[inline]
+    #[must_use]
+    pub fn packed_len(self, n: usize) -> usize {
+        match self {
+            Self::Ccs => 2 * cce_complex_len(n),
+            Self::Pack | Self::Perm => n,
+        }
+    }
+}
+
+/// 1-D out-of-place real FFT whose spectrum is a real array in one of MKL's
+/// packed formats ([`PackedFormat`]). Forward maps `n` reals to
+/// [`packed_len`](Self::packed_len) reals; backward does the reverse
+/// (un-normalized, so a round trip scales by `n`).
+pub struct RealPackedFftPlan<T: FftScalar> {
+    handle: DFTI_DESCRIPTOR_HANDLE,
+    n: usize,
+    packed_len: usize,
+    _marker: PhantomData<T>,
+}
+
+unsafe impl<T: FftScalar> Send for RealPackedFftPlan<T> {}
+
+impl<T: FftScalar> RealPackedFftPlan<T> {
+    /// Plan for an `n`-point real transform with the given packed format.
+    pub fn new(n: usize, format: PackedFormat) -> Result<Self> {
+        if n == 0 {
+            return Err(Error::InvalidArgument("FFT length must be at least 1"));
+        }
+        let n_long = MklLong::try_from(n).map_err(|_| Error::DimensionOverflow)?;
+        let mut handle: DFTI_DESCRIPTOR_HANDLE = ptr::null_mut();
+        let status = unsafe {
+            sys::DftiCreateDescriptor(
+                &mut handle,
+                T::PRECISION.as_dfti(),
+                sys::DFTI_CONFIG_VALUE::DFTI_REAL,
+                1,
+                n_long,
+            )
+        };
+        check_dfti(status)?;
+        let configure = || -> Result<()> {
+            check_dfti(unsafe {
+                sys::DftiSetValue(
+                    handle,
+                    sys::DFTI_CONFIG_PARAM::DFTI_CONJUGATE_EVEN_STORAGE,
+                    sys::DFTI_CONFIG_VALUE::DFTI_COMPLEX_REAL,
+                )
+            })?;
+            check_dfti(unsafe {
+                sys::DftiSetValue(
+                    handle,
+                    sys::DFTI_CONFIG_PARAM::DFTI_PACKED_FORMAT,
+                    format.as_dfti(),
+                )
+            })?;
+            check_dfti(unsafe {
+                sys::DftiSetValue(
+                    handle,
+                    sys::DFTI_CONFIG_PARAM::DFTI_PLACEMENT,
+                    sys::DFTI_CONFIG_VALUE::DFTI_NOT_INPLACE,
+                )
+            })?;
+            check_dfti(unsafe { sys::DftiCommitDescriptor(handle) })
+        };
+        if let Err(e) = configure() {
+            unsafe {
+                let mut h = handle;
+                let _ = sys::DftiFreeDescriptor(&mut h);
+            }
+            return Err(e);
+        }
+        Ok(Self {
+            handle,
+            n,
+            packed_len: format.packed_len(n),
+            _marker: PhantomData,
+        })
+    }
+
+    /// Number of real input elements (`n`).
+    #[inline]
+    #[must_use]
+    pub fn real_len(&self) -> usize {
+        self.n
+    }
+
+    /// Number of reals in the packed spectrum.
+    #[inline]
+    #[must_use]
+    pub fn packed_len(&self) -> usize {
+        self.packed_len
+    }
+
+    /// Forward transform `out <- FFT(input)` into the packed format.
+    pub fn forward(&mut self, input: &[T], out: &mut [T]) -> Result<()> {
+        if input.len() < self.n {
+            return Err(Error::InvalidArgument(
+                "real input buffer too small for FFT plan size",
+            ));
+        }
+        if out.len() < self.packed_len {
+            return Err(Error::InvalidArgument(
+                "packed output buffer smaller than packed_len",
+            ));
+        }
+        check_dfti(unsafe {
+            sys::DftiComputeForward(
+                self.handle,
+                input.as_ptr() as *mut core::ffi::c_void,
+                out.as_mut_ptr().cast::<core::ffi::c_void>(),
+            )
+        })
+    }
+
+    /// Backward transform `out <- IFFT(input)` (un-normalized) from the packed format.
+    pub fn backward(&mut self, input: &[T], out: &mut [T]) -> Result<()> {
+        if input.len() < self.packed_len {
+            return Err(Error::InvalidArgument(
+                "packed input buffer smaller than packed_len",
+            ));
+        }
+        if out.len() < self.n {
+            return Err(Error::InvalidArgument(
+                "real output buffer too small for FFT plan size",
+            ));
+        }
+        check_dfti(unsafe {
+            sys::DftiComputeBackward(
+                self.handle,
+                input.as_ptr() as *mut core::ffi::c_void,
+                out.as_mut_ptr().cast::<core::ffi::c_void>(),
+            )
+        })
+    }
+}
+
+impl<T: FftScalar> Drop for RealPackedFftPlan<T> {
+    fn drop(&mut self) {
+        if !self.handle.is_null() {
+            unsafe {
+                let _ = sys::DftiFreeDescriptor(&mut self.handle);
+            }
+        }
+    }
+}
+
 /// Validates an N-D strided layout (`strides[i]` = element distance along
 /// dimension `i`) and returns the minimum buffer length it needs:
 /// `1 + sum((dims[i] - 1) * strides[i])`. Rejects an empty or rank-mismatched

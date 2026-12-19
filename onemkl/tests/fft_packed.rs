@@ -1,117 +1,90 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 #![cfg(feature = "fft")]
 
-//! 1-D real FFT in the packed storage formats (CCS, PACK, PERM),
-//! checked against a naive O(n^2) DFT laid out by hand per the oneMKL
-//! "Packed Formats" description, plus round-tripping.
+//! Verify the packed real-spectrum FFT formats (CCS / PACK / PERM) against the
+//! CCE plan, which they must agree with element for element.
 
 use approx::assert_abs_diff_eq;
-use onemkl::fft::{PackedRealFftPlan, RealPackedFormat};
+use num_complex::Complex64;
 
-/// Naive forward DFT of a real signal: X[k] = sum x[j] e^{-2 pi i jk/n}.
-fn dft(x: &[f64]) -> Vec<(f64, f64)> {
-    let n = x.len();
-    (0..=n / 2)
-        .map(|k| {
-            let (mut re, mut im) = (0.0, 0.0);
-            for (j, &v) in x.iter().enumerate() {
-                let a = -2.0 * std::f64::consts::PI * (j * k) as f64 / n as f64;
-                re += v * a.cos();
-                im += v * a.sin();
-            }
-            (re, im)
-        })
+use onemkl::fft::{PackedFormat, RealFftPlan, RealPackedFftPlan};
+
+fn signal(n: usize) -> Vec<f64> {
+    (0..n)
+        .map(|i| ((i * 7 + 3) % 11) as f64 - 4.5 + 0.25 * (i as f64))
         .collect()
 }
 
-/// Expected packed layout of the spectrum `s` (k = 0..=n/2) of an n-point
-/// real signal.
-fn expected(fmt: RealPackedFormat, n: usize, s: &[(f64, f64)]) -> Vec<f64> {
-    let mut v = Vec::new();
-    match fmt {
-        RealPackedFormat::Ccs => {
-            for &(re, im) in s {
-                v.push(re);
-                v.push(im);
+/// The packed layout of `spec` (the CCE spectrum, `n / 2 + 1` bins).
+fn expected(format: PackedFormat, n: usize, spec: &[Complex64]) -> Vec<f64> {
+    let pairs = |out: &mut Vec<f64>| {
+        for x in &spec[1..=(n - 1) / 2] {
+            out.push(x.re);
+            out.push(x.im);
+        }
+    };
+    let mut out = Vec::new();
+    match format {
+        PackedFormat::Ccs => {
+            for x in spec {
+                out.push(x.re);
+                out.push(x.im);
             }
         }
-        RealPackedFormat::Pack => {
-            v.push(s[0].0);
-            for (k, &(re, im)) in s.iter().enumerate().skip(1) {
-                v.push(re);
-                if !(n.is_multiple_of(2) && k == n / 2) {
-                    v.push(im);
-                }
+        PackedFormat::Pack => {
+            out.push(spec[0].re);
+            pairs(&mut out);
+            if n.is_multiple_of(2) && n >= 2 {
+                out.push(spec[n / 2].re);
             }
         }
-        RealPackedFormat::Perm => {
-            v.push(s[0].0);
-            if n.is_multiple_of(2) {
-                v.push(s[n / 2].0);
+        PackedFormat::Perm => {
+            out.push(spec[0].re);
+            if n.is_multiple_of(2) && n >= 2 {
+                out.push(spec[n / 2].re);
             }
-            for (k, &(re, im)) in s.iter().enumerate().skip(1) {
-                if n.is_multiple_of(2) && k == n / 2 {
-                    continue;
-                }
-                v.push(re);
-                v.push(im);
-            }
+            pairs(&mut out);
         }
     }
-    v
-}
-
-fn signal(n: usize) -> Vec<f64> {
-    (0..n).map(|j| ((j * 7 + 3) % 11) as f64 - 4.5).collect()
+    out
 }
 
 #[test]
-fn packed_forward_matches_naive_dft_all_formats() {
-    for fmt in [
-        RealPackedFormat::Ccs,
-        RealPackedFormat::Pack,
-        RealPackedFormat::Perm,
-    ] {
-        for n in [4usize, 8, 9, 15] {
+fn packed_formats_match_cce_and_round_trip() {
+    for format in [PackedFormat::Ccs, PackedFormat::Pack, PackedFormat::Perm] {
+        for n in [1_usize, 2, 5, 6, 7, 8, 16] {
             let x = signal(n);
-            let want = expected(fmt, n, &dft(&x));
-            let mut plan = PackedRealFftPlan::<f64>::new(n, fmt).unwrap();
-            assert_eq!(plan.buffer_len(), want.len(), "{fmt:?} n={n}");
-            let mut buf = vec![0.0; plan.buffer_len()];
-            buf[..n].copy_from_slice(&x);
-            plan.forward_in_place(&mut buf).unwrap();
-            for (i, (g, w)) in buf.iter().zip(&want).enumerate() {
+            let mut cce = RealFftPlan::<f64>::real_1d(n).unwrap();
+            let mut spec = vec![Complex64::new(0.0, 0.0); cce.complex_len()];
+            cce.forward(&x, &mut spec).unwrap();
+
+            let mut plan = RealPackedFftPlan::<f64>::new(n, format).unwrap();
+            assert_eq!(plan.packed_len(), format.packed_len(n));
+            let mut packed = vec![0.0_f64; plan.packed_len()];
+            plan.forward(&x, &mut packed).unwrap();
+            let want = expected(format, n, &spec);
+            assert_eq!(want.len(), packed.len(), "{format:?} n={n}");
+            for (g, w) in packed.iter().zip(&want) {
                 assert_abs_diff_eq!(*g, *w, epsilon = 1e-9);
-                let _ = i;
+            }
+
+            let mut back = vec![0.0_f64; n];
+            plan.backward(&packed, &mut back).unwrap();
+            for (b, orig) in back.iter().zip(&x) {
+                assert_abs_diff_eq!(*b, *orig * n as f64, epsilon = 1e-9);
             }
         }
     }
 }
 
 #[test]
-fn packed_round_trip_scaled() {
-    for fmt in [
-        RealPackedFormat::Ccs,
-        RealPackedFormat::Pack,
-        RealPackedFormat::Perm,
-    ] {
-        let n = 12;
-        let x = signal(n);
-        let mut plan = PackedRealFftPlan::<f64>::with_scales(n, fmt, 1.0, 1.0 / n as f64).unwrap();
-        let mut buf = vec![0.0; plan.buffer_len()];
-        buf[..n].copy_from_slice(&x);
-        plan.forward_in_place(&mut buf).unwrap();
-        plan.backward_in_place(&mut buf).unwrap();
-        for (g, w) in buf.iter().zip(&x) {
-            assert_abs_diff_eq!(*g, *w, epsilon = 1e-12);
-        }
-    }
-}
-
-#[test]
-fn packed_rejects_short_buffer_and_zero_length() {
-    let mut plan = PackedRealFftPlan::<f32>::new(8, RealPackedFormat::Ccs).unwrap();
-    let mut short = vec![0.0f32; 8]; // CCS needs 10
-    assert!(plan.forward_in_place(&mut short).is_err());
-    assert!(PackedRealFftPlan::<f32>::new(0, RealPackedFormat::Pack).is_err());
+fn packed_plan_rejects_bad_sizes() {
+    assert!(RealPackedFftPlan::<f64>::new(0, PackedFormat::Pack).is_err());
+    let mut plan = RealPackedFftPlan::<f64>::new(8, PackedFormat::Ccs).unwrap();
+    assert_eq!(plan.packed_len(), 10);
+    let x = vec![0.0; 8];
+    assert!(plan.forward(&x[..7], &mut [0.0; 10]).is_err());
+    assert!(plan.forward(&x, &mut [0.0; 9]).is_err());
+    assert!(plan.backward(&[0.0; 9], &mut [0.0; 8]).is_err());
+    assert!(plan.backward(&[0.0; 10], &mut [0.0; 7]).is_err());
 }

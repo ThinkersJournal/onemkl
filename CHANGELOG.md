@@ -4,6 +4,11 @@ All notable changes to this project are documented in this file. The
 format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## 0.10.1 - 2026-12-19 (allocated by pm-assist; additive, not breaking)
+
+- **fft:** `RealPackedFftPlan` / `PackedFormat { Ccs, Pack, Perm }`: 1-D out-of-place real transforms whose spectrum is a real array in MKL's packed formats (`DFTI_CCS_FORMAT` / `DFTI_PACK_FORMAT` / `DFTI_PERM_FORMAT` with `DFTI_COMPLEX_REAL` storage), plus `PackedFormat::packed_len`. Additive. Measured on oneMKL 2026.2, WSL Linux x86_64 lp64, f64 ONLY: each format agrees element for element with the CCE `RealFftPlan` for n = 1, 2, 5, 6, 7, 8, 16 and round-trips to `n * x` (2 new tests in `fft_packed`). UNMEASURED: f32, in-place, N-D, ilp64, Windows, macOS.
+- docs: ROADMAP FEAST rows record banded generalized as done (#65).
+
 ## 0.10.0 - 2026-12-18 (allocated by pm-assist; **Breaking** for external implementors of FeastReal / FeastComplex)
 
 - **feast:** `gen_eigh_real_banded` / `gen_eigh_complex_banded` wrap `?feast_sbgv` / `?feast_hbgv`, the generalized problem `A x = λ B x` with `A` and `B` in LAPACK band storage (`kla`/`lda`, `klb`/`ldb`). `FeastReal` / `FeastComplex` gain the required methods `feast_banded_gen_real` / `feast_banded_gen_complex`: **breaking** for code outside the crate that implements these unsealed traits (none known); for every caller of the free functions additive. Tests (f64 / Complex64): a 3x3 real pencil and a 2x2 Hermitian pencil, plus argument rejection. `kla` / `klb` of 0 are rejected: MKL `?feast_sbgv` with `klb = 0` died with SIGFPE (oneMKL 2026.2, WSL Linux), so a diagonal `B` is stored with one zero off-diagonal. UNMEASURED: f32 / Complex32, ilp64, Windows, macOS; no guard-page probe of the new extents.

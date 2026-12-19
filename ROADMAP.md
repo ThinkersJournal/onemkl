@@ -39,7 +39,7 @@ function(s).
 | DSS | Common | Real + complex (single + double precision) factor / solve, multi-RHS, statistics (timing / memory / determinant / inertia) |
 | ISS (CG, FGMRES) | Common | Closure-driven mat-vec; preconditioned CG; `IssResult` with iterations / residual norms / stop reason; full RCI surface via `CgSession` / `FgmresSession` |
 | Preconditioners | Common | ILU0, ILUT, plus `apply_ilu` for two-step triangular solve. ILU0 / ILUT are MKL's only RCI preconditioners — no SSOR / Jacobi / Chebyshev exposed. |
-| FEAST | Common | Dense / CSR / banded standard problems; dense and CSR generalized problems; real + complex; RCI still TODO |
+| FEAST | Common | Dense / CSR / banded standard problems; dense, CSR and banded generalized problems; real + complex; RCI still TODO |
 | VM (Vector Math) | Common | All major function families |
 | RNG (VSL) | Common | RAII `Stream` + 8 continuous + 4 discrete distributions; 1-D convolution / correlation tasks; summary statistics (mean / variance / min / max / sum) |
 | FFT (DFTI) | Common | 1-D / 2-D / 3-D / N-D complex; real-input (CCE) variants; configurable forward / backward scaling |
@@ -121,8 +121,11 @@ Move every domain currently at MVP up to Common. Specifically:
   (`?feast_scsrgv` / `?feast_hcsrgv`)~~ (done — `eigh_real_csr` /
   `eigh_complex_csr` / `eigh_real_banded` / `eigh_complex_banded` /
   `gen_eigh_real_dense` / `gen_eigh_complex_dense` /
-  `gen_eigh_real_csr` / `gen_eigh_complex_csr`); banded
-  generalized (`?feast_sbgv` / `?feast_hbgv`); RCI variants.
+  `gen_eigh_real_csr` / `gen_eigh_complex_csr`); ~~banded
+  generalized (`?feast_sbgv` / `?feast_hbgv`)~~ (done — `gen_eigh_real_banded` /
+  `gen_eigh_complex_banded`, onemkl#65; `kla` / `klb` of 0 are rejected because
+  MKL `?feast_sbgv` with `klb = 0` died with SIGFPE, oneMKL 2026.2 WSL Linux);
+  RCI variants.
 - **RNG**: ~~convolution and correlation tasks (VSL_*Conv*,
   VSL_*Corr*)~~ (done — `Conv1d` / `Corr1d` plus `convolve_1d` /
   `correlate_1d` free functions); ~~summary statistics

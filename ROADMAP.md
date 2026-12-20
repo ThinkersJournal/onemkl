@@ -109,7 +109,7 @@ Move every domain currently at MVP up to Common. Specifically:
   state-managed wrapper and Schur fix remain as polish.
 - **DSS**: ~~complex matrices, statistics readout~~ (done — complex
   factor/solve already covered, plus `factor_time` / `peak_memory_kb`
-  / `determinant` / `inertia` etc.); generalized symmetric options.
+  / `determinant` / `inertia` etc.); ~~ordering choice, user permutation, refinement flag, transpose solve~~ (done: `Ordering`, `reorder_with`, `SolveOptions`); not wrapped: forward / diagonal / backward / conjugate partial solves, out-of-core, message levels.
 - **ISS**: ~~expose `?cg_get`/`?fgmres_get` reasoning codes; full RCI
   surface for users who want to drive their own loop~~ (done —
   `IssResult` plus `CgSession` / `FgmresSession` with `step` →
@@ -209,6 +209,7 @@ Every non-MPI domain at Comprehensive:
   statistics with all weights / outliers / partial-task variants.
   Summary-statistics status (oneMKL 2026.2): weights (`SummaryStats::with_weights`, `ss7.c`) and partial covariance (`partial_covariance`, `ss9.c`) are wrapped and verified. **Pooled / group covariance is not wrapped and cannot be verified yet** (`ss8.c`): `vsl?SSEditPooledCovariance` returns 0, but the compute step then fails with -4044 (`VSL_SS_ERROR_BAD_STORAGE_ADDR`) because the pooled / group covariance storage format cannot be set: `vsl?SSEditTask` with `VSL_SS_ED_POOLED_COV_STORAGE`, `VSL_SS_ED_GROUP_COV_STORAGE` and the control `VSL_SS_ED_COV_STORAGE` all return -3 (`VSL_ERROR_BADARGS`), while the same call form works for `VSL_SS_ED_MEAN`. Retry on a newer oneMKL or if Intel documents another way to set that storage. Partial-task `indices` argument of `vsl?SSNewTask` and the MI (`impute_missing` simulation buffer) rows stay open.
 - **FEAST Comprehensive**: ~~full RCI interface~~ (done — `feast::rci::FeastRciSession`).
+- **onemkl-sys vs oneMKL 2026.3 headers**: the opaque `FILE` fix (#64) was built and run only against the 2026.2 pip headers in WSL Ubuntu (bindgen runs, links, FEAST / DSS tests pass); the 2026.3 headers that declare `MKL_Set_Message_Stream(FILE *)` were NOT available there, so re-run a WSL build once they are (the `mkl-latest.yml` CI leg covers it on GitHub).
 - **f16 support** (ranked below the rows above; additive, minor version):
   `impl Scalar` and `RealScalar` for `half::f16` behind an optional `half`
   feature (`scalar.rs` is sealed, so downstream crates cannot), so

@@ -2342,6 +2342,134 @@ mod search_callback_status_tests {
     }
 }
 
+// =====================================================================
+// StepFunction1d
+// =====================================================================
+
+/// Which side a [`StepFunction1d`] is continuous from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum StepContinuity {
+    /// Continuous from the right (`DF_CR_STEPWISE_CONST_INTERPOLANT`).
+    Right,
+    /// Continuous from the left (`DF_CL_STEPWISE_CONST_INTERPOLANT`).
+    Left,
+}
+
+/// A step-wise constant interpolant through `(x[i], y[i])`
+/// (`DF_CR_STEPWISE_CONST_INTERPOLANT` / `DF_CL_...`, spline order
+/// `DF_PP_STD`). `x` must be strictly increasing. Measured on oneMKL 2026.2
+/// (WSL Linux, f64): `Right` returns `y[i]` on `[x[i], x[i+1])` and `y[n-1]`
+/// at the last knot; `Left` returns `y[i]` on `(x[i-1], x[i]]` and `y[0]` at
+/// the first knot. Sites outside `[x[0], x[n-1]]` were not probed.
+pub struct StepFunction1d<T: DataFittingScalar> {
+    task: DFTaskPtr,
+    // MKL keeps raw pointers into these while the task is open.
+    _x: Box<[T]>,
+    _y: Box<[T]>,
+    _coeffs: Box<[T]>,
+}
+
+unsafe impl<T: DataFittingScalar + Send> Send for StepFunction1d<T> {}
+
+impl<T: DataFittingScalar + Default> StepFunction1d<T> {
+    /// Build the step function; at least 2 knots.
+    pub fn new(x: Vec<T>, y: Vec<T>, continuity: StepContinuity) -> Result<Self> {
+        if x.len() != y.len() {
+            return Err(Error::InvalidArgument("x and y must have the same length"));
+        }
+        let n = x.len();
+        if n < 2 {
+            return Err(Error::InvalidArgument(
+                "step function needs at least 2 knots",
+            ));
+        }
+        let x_box = x.into_boxed_slice();
+        let y_box = y.into_boxed_slice();
+        // The reference gives no coefficient size for this type; allocate
+        // 4 per knot, far more than the 1 per cell the construction needs.
+        let coeffs_box: Box<[T]> = (0..4 * n)
+            .map(|_| T::default())
+            .collect::<Vec<_>>()
+            .into_boxed_slice();
+        let nx: MKL_INT = n.try_into().map_err(|_| Error::DimensionOverflow)?;
+        let mut task: DFTaskPtr = ptr::null_mut();
+        check_df(unsafe {
+            T::df_new_task_1d(
+                &mut task,
+                nx,
+                x_box.as_ptr(),
+                sys::DF_NON_UNIFORM_PARTITION as MKL_INT,
+                1,
+                y_box.as_ptr(),
+                sys::DF_NO_HINT as MKL_INT,
+            )
+        })?;
+        let this = Self {
+            task,
+            _x: x_box,
+            _y: y_box,
+            _coeffs: coeffs_box,
+        };
+        let kind = match continuity {
+            StepContinuity::Right => sys::DF_CR_STEPWISE_CONST_INTERPOLANT,
+            StepContinuity::Left => sys::DF_CL_STEPWISE_CONST_INTERPOLANT,
+        };
+        check_df(unsafe {
+            T::df_edit_pp_spline_1d(
+                this.task,
+                sys::DF_PP_STD as MKL_INT,
+                kind as MKL_INT,
+                sys::DF_NO_BC as MKL_INT,
+                ptr::null(),
+                sys::DF_NO_IC as MKL_INT,
+                ptr::null(),
+                this._coeffs.as_ptr(),
+                sys::DF_NO_HINT as MKL_INT,
+            )
+        })?;
+        // No `df?Construct1D`: the reference says look-up and step-wise
+        // interpolants skip it (it rejects the artificial `DF_PP_STD` order).
+        Ok(this)
+    }
+
+    /// Evaluate the step function at `sites`.
+    pub fn interpolate(&self, sites: &[T]) -> Result<Vec<T>> {
+        let nsite: MKL_INT = sites
+            .len()
+            .try_into()
+            .map_err(|_| Error::DimensionOverflow)?;
+        let mut out: Vec<T> = (0..sites.len()).map(|_| T::default()).collect();
+        let dorder: [MKL_INT; 1] = [1];
+        check_df(unsafe {
+            T::df_interpolate_1d(
+                self.task,
+                sys::DF_INTERP as MKL_INT,
+                sys::DF_METHOD_PP as MKL_INT,
+                nsite,
+                sites.as_ptr(),
+                sys::DF_NO_HINT as MKL_INT,
+                1,
+                dorder.as_ptr(),
+                ptr::null(),
+                out.as_mut_ptr(),
+                sys::DF_NO_HINT as MKL_INT,
+                ptr::null_mut(),
+            )
+        })?;
+        Ok(out)
+    }
+}
+
+impl<T: DataFittingScalar> Drop for StepFunction1d<T> {
+    fn drop(&mut self) {
+        if !self.task.is_null() {
+            unsafe {
+                let _ = sys::dfDeleteTask(&mut self.task);
+            }
+        }
+    }
+}
+
 /// Sealing for [`DataFittingScalar`]: only this crate implements it.
 mod sealed {
     pub trait Sealed {}

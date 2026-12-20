@@ -4,6 +4,10 @@ All notable changes to this project are documented in this file. The
 format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## 0.10.2 - 2026-12-20 (allocated by pm-assist; additive and source-compatible, not breaking)
+
+- **fft:** correction to 0.10.1: `RealPackedFftPlan` (out-of-place, added in 0.10.1) duplicated the format enum of the existing in-place `PackedRealFftPlan`; `PackedFormat` is now a type alias of `RealPackedFormat` (same variants `Ccs` / `Pack` / `Perm`, source-compatible), `RealPackedFormat` gains `packed_len`, and the two plans cross-reference each other in their docs. 0.10.1's changelog line did not mention that `PackedRealFftPlan` already covered the in-place 1-D case.
+
 ## 0.10.1 - 2026-12-19 (allocated by pm-assist; additive, not breaking)
 
 - **fft:** `RealPackedFftPlan` / `PackedFormat { Ccs, Pack, Perm }`: 1-D out-of-place real transforms whose spectrum is a real array in MKL's packed formats (`DFTI_CCS_FORMAT` / `DFTI_PACK_FORMAT` / `DFTI_PERM_FORMAT` with `DFTI_COMPLEX_REAL` storage), plus `PackedFormat::packed_len`. Additive. Measured on oneMKL 2026.2, WSL Linux x86_64 lp64, f64 ONLY: each format agrees element for element with the CCE `RealFftPlan` for n = 1, 2, 5, 6, 7, 8, 16 and round-trips to `n * x` (2 new tests in `fft_packed`). UNMEASURED: f32, in-place, N-D, ilp64, Windows, macOS.

@@ -698,51 +698,14 @@ impl<T: FftScalar> Drop for RealFftPlan<T> {
 // RealPackedFftPlan — 1-D real-to-real packed formats (CCS / PACK / PERM)
 // =====================================================================
 
-/// Packed storage of a 1-D real-input spectrum, as MKL's `DFTI_PACKED_FORMAT`.
-///
-/// For an `n`-point transform with spectrum `X[k] = re[k] + i im[k]`:
-///
-/// - [`Ccs`](PackedFormat::Ccs): `re0, 0, re1, im1, re2, im2, ...`, i.e.
-///   the CCE complex array flattened to `2 * (n / 2 + 1)` reals (the
-///   imaginary part of `X[0]`, and of `X[n/2]` for even `n`, is stored as 0).
-/// - [`Pack`](PackedFormat::Pack): `re0, re1, im1, re2, im2, ...` and
-///   `re[n/2]` last for even `n`; `n` reals.
-/// - [`Perm`](PackedFormat::Perm): as `Pack`, but for even `n` the value
-///   `re[n/2]` is stored second: `re0, re[n/2], re1, im1, ...`; `n` reals.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum PackedFormat {
-    /// `DFTI_CCS_FORMAT`.
-    Ccs,
-    /// `DFTI_PACK_FORMAT`.
-    Pack,
-    /// `DFTI_PERM_FORMAT`.
-    Perm,
-}
-
-impl PackedFormat {
-    fn as_dfti(self) -> sys::DFTI_CONFIG_VALUE::Type {
-        match self {
-            Self::Ccs => sys::DFTI_CONFIG_VALUE::DFTI_CCS_FORMAT,
-            Self::Pack => sys::DFTI_CONFIG_VALUE::DFTI_PACK_FORMAT,
-            Self::Perm => sys::DFTI_CONFIG_VALUE::DFTI_PERM_FORMAT,
-        }
-    }
-
-    /// Number of reals in the packed spectrum of an `n`-point real transform.
-    #[inline]
-    #[must_use]
-    pub fn packed_len(self, n: usize) -> usize {
-        match self {
-            Self::Ccs => 2 * cce_complex_len(n),
-            Self::Pack | Self::Perm => n,
-        }
-    }
-}
+/// Alias of [`RealPackedFormat`] (the CCS / PACK / PERM layouts are documented there).
+pub type PackedFormat = RealPackedFormat;
 
 /// 1-D out-of-place real FFT whose spectrum is a real array in one of MKL's
-/// packed formats ([`PackedFormat`]). Forward maps `n` reals to
+/// packed formats ([`RealPackedFormat`]). Forward maps `n` reals to
 /// [`packed_len`](Self::packed_len) reals; backward does the reverse
-/// (un-normalized, so a round trip scales by `n`).
+/// (un-normalized, so a round trip scales by `n`). The in-place counterpart,
+/// which transforms one buffer, is [`PackedRealFftPlan`].
 pub struct RealPackedFftPlan<T: FftScalar> {
     handle: DFTI_DESCRIPTOR_HANDLE,
     n: usize,
@@ -1462,6 +1425,17 @@ impl RealPackedFormat {
             Self::Perm => sys::DFTI_CONFIG_VALUE::DFTI_PERM_FORMAT,
         }
     }
+
+    /// Number of reals in the packed spectrum of an `n`-point real
+    /// transform: `2 * (n / 2 + 1)` for CCS, `n` for PACK and PERM.
+    #[inline]
+    #[must_use]
+    pub fn packed_len(self, n: usize) -> usize {
+        match self {
+            Self::Ccs => 2 * cce_complex_len(n),
+            Self::Pack | Self::Perm => n,
+        }
+    }
 }
 
 /// 1-D in-place real FFT using a packed (real-array) spectrum format.
@@ -1472,7 +1446,8 @@ impl RealPackedFormat {
 /// The buffer must have at least [`buffer_len`](Self::buffer_len) elements
 /// (`n + 2` for CCS with even `n`, otherwise `n`; for CCS the signal
 /// occupies the first `n`). Contrast [`RealFftPlan`], which is out of place
-/// and uses the CCE complex layout.
+/// and uses the CCE complex layout, and [`RealPackedFftPlan`], the
+/// out-of-place packed-format plan.
 pub struct PackedRealFftPlan<T: FftScalar> {
     handle: DFTI_DESCRIPTOR_HANDLE,
     buffer_len: usize,

@@ -4,7 +4,7 @@ All notable changes to this project are documented in this file. The
 format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
-## Unreleased (version allocated by pm-assist at gate time)
+## 0.10.2 - 2026-12-20 (allocated by pm-assist; additive and source-compatible, not breaking)
 
 - **fft:** correction to 0.10.1: `RealPackedFftPlan` (out-of-place, added in 0.10.1) duplicated the format enum of the existing in-place `PackedRealFftPlan`; `PackedFormat` is now a type alias of `RealPackedFormat` (same variants `Ccs` / `Pack` / `Perm`, source-compatible), `RealPackedFormat` gains `packed_len`, and the two plans cross-reference each other in their docs. 0.10.1's changelog line did not mention that `PackedRealFftPlan` already covered the in-place 1-D case.
 

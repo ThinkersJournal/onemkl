@@ -2374,6 +2374,14 @@ unsafe impl<T: DataFittingScalar + Send> Send for StepFunction1d<T> {}
 impl<T: DataFittingScalar + Default> StepFunction1d<T> {
     /// Build the step function; at least 2 knots.
     pub fn new(x: Vec<T>, y: Vec<T>, continuity: StepContinuity) -> Result<Self> {
+        let kind = match continuity {
+            StepContinuity::Right => sys::DF_CR_STEPWISE_CONST_INTERPOLANT,
+            StepContinuity::Left => sys::DF_CL_STEPWISE_CONST_INTERPOLANT,
+        };
+        Self::build(x, y, kind)
+    }
+
+    fn build(x: Vec<T>, y: Vec<T>, kind: u32) -> Result<Self> {
         if x.len() != y.len() {
             return Err(Error::InvalidArgument("x and y must have the same length"));
         }
@@ -2409,10 +2417,6 @@ impl<T: DataFittingScalar + Default> StepFunction1d<T> {
             _x: x_box,
             _y: y_box,
             _coeffs: coeffs_box,
-        };
-        let kind = match continuity {
-            StepContinuity::Right => sys::DF_CR_STEPWISE_CONST_INTERPOLANT,
-            StepContinuity::Left => sys::DF_CL_STEPWISE_CONST_INTERPOLANT,
         };
         check_df(unsafe {
             T::df_edit_pp_spline_1d(
@@ -2467,6 +2471,23 @@ impl<T: DataFittingScalar> Drop for StepFunction1d<T> {
                 let _ = sys::dfDeleteTask(&mut self.task);
             }
         }
+    }
+}
+
+/// The look-up interpolant (`DF_LOOKUP_INTERPOLANT`, spline order
+/// `DF_PP_STD`). `x` must be strictly increasing. What it returns is
+/// described by the tests in `tests/data_fitting_step.rs`.
+pub struct LookupInterpolant1d<T: DataFittingScalar>(StepFunction1d<T>);
+
+impl<T: DataFittingScalar + Default> LookupInterpolant1d<T> {
+    /// Build the look-up interpolant; at least 2 knots.
+    pub fn new(x: Vec<T>, y: Vec<T>) -> Result<Self> {
+        StepFunction1d::build(x, y, sys::DF_LOOKUP_INTERPOLANT).map(Self)
+    }
+
+    /// Evaluate at `sites`.
+    pub fn interpolate(&self, sites: &[T]) -> Result<Vec<T>> {
+        self.0.interpolate(sites)
     }
 }
 

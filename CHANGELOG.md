@@ -4,6 +4,10 @@ All notable changes to this project are documented in this file. The
 format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## 0.10.3 - 2026-12-21 (allocated by pm-assist; additive, not breaking)
+
+- **feast:** `feast::rci::FeastRciSession<T>` wraps the reverse-communication interface `?feast_srci` / `?feast_hrci` for `f32`, `f64`, `Complex32`, `Complex64`: `new(n, emin, emax, m0)`, `fpm_mut()`, `step()` returning a `FeastRciAction` (`Factorize`, `Solve`, `FactorizeAdjoint`, `SolveAdjoint` for Hermitian problems, `MultiplyA`, `MultiplyB`, `Done`) with the column range from `fpm[23]` / `fpm[24]`, and `finish()`. Additive: no new methods on `FeastReal` / `FeastComplex`. Protocol taken from the Intel oneMKL 2026.2 Developer Reference. `step()` re-enters the solver when it returns `ijob = -2` with `info = 0` (observed after the first refinement loop; not in the reference text I could extract). Measured on oneMKL 2026.2, WSL Linux x86_64 lp64, f64 / Complex64 ONLY: a real generalized problem (B = 2I) and a complex Hermitian standard problem, each driven with a hand-written dense solver, find the expected eigenvalues (3 new tests in `feast_rci`). UNMEASURED: f32 / Complex32, ilp64, Windows, macOS, sparse or iterative solves.
+
 ## 0.10.2 - 2026-12-20 (allocated by pm-assist; additive and source-compatible, not breaking)
 
 - **fft:** correction to 0.10.1: `RealPackedFftPlan` (out-of-place, added in 0.10.1) duplicated the format enum of the existing in-place `PackedRealFftPlan`; `PackedFormat` is now a type alias of `RealPackedFormat` (same variants `Ccs` / `Pack` / `Perm`, source-compatible), `RealPackedFormat` gains `packed_len`, and the two plans cross-reference each other in their docs. 0.10.1's changelog line did not mention that `PackedRealFftPlan` already covered the in-place 1-D case.

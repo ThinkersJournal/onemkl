@@ -39,7 +39,7 @@ function(s).
 | DSS | Common | Real + complex (single + double precision) factor / solve, multi-RHS, statistics (timing / memory / determinant / inertia) |
 | ISS (CG, FGMRES) | Common | Closure-driven mat-vec; preconditioned CG; `IssResult` with iterations / residual norms / stop reason; full RCI surface via `CgSession` / `FgmresSession` |
 | Preconditioners | Common | ILU0, ILUT, plus `apply_ilu` for two-step triangular solve. ILU0 / ILUT are MKL's only RCI preconditioners — no SSOR / Jacobi / Chebyshev exposed. |
-| FEAST | Common | Dense / CSR / banded standard problems; dense, CSR and banded generalized problems; real + complex; RCI still TODO |
+| FEAST | Common | Dense / CSR / banded standard problems; dense, CSR and banded generalized problems; real + complex; reverse-communication (`feast::rci`) |
 | VM (Vector Math) | Common | All major function families |
 | RNG (VSL) | Common | RAII `Stream` + 8 continuous + 4 discrete distributions; 1-D convolution / correlation tasks; summary statistics (mean / variance / min / max / sum) |
 | FFT (DFTI) | Common | 1-D / 2-D / 3-D / N-D complex; real-input (CCE) variants; configurable forward / backward scaling |
@@ -207,7 +207,7 @@ Every non-MPI domain at Comprehensive:
 - **VSL Comprehensive**: every BRNG + every method code; summary
   statistics with all weights / outliers / partial-task variants.
   Summary-statistics status (oneMKL 2026.2): weights (`SummaryStats::with_weights`, `ss7.c`) and partial covariance (`partial_covariance`, `ss9.c`) are wrapped and verified. **Pooled / group covariance is not wrapped and cannot be verified yet** (`ss8.c`): `vsl?SSEditPooledCovariance` returns 0, but the compute step then fails with -4044 (`VSL_SS_ERROR_BAD_STORAGE_ADDR`) because the pooled / group covariance storage format cannot be set: `vsl?SSEditTask` with `VSL_SS_ED_POOLED_COV_STORAGE`, `VSL_SS_ED_GROUP_COV_STORAGE` and the control `VSL_SS_ED_COV_STORAGE` all return -3 (`VSL_ERROR_BADARGS`), while the same call form works for `VSL_SS_ED_MEAN`. Retry on a newer oneMKL or if Intel documents another way to set that storage. Partial-task `indices` argument of `vsl?SSNewTask` and the MI (`impute_missing` simulation buffer) rows stay open.
-- **FEAST Comprehensive**: full RCI interface.
+- **FEAST Comprehensive**: ~~full RCI interface~~ (done — `feast::rci::FeastRciSession`).
 - **f16 support** (ranked below the rows above; additive, minor version):
   `impl Scalar` and `RealScalar` for `half::f16` behind an optional `half`
   feature (`scalar.rs` is sealed, so downstream crates cannot), so

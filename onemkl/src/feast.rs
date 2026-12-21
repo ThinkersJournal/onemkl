@@ -9,7 +9,9 @@
 //! The wrappers below cover the standard problem `A x = λ x` for
 //! dense, sparse-CSR, and banded `A`, plus the generalized problem
 //! `A x = λ B x` for dense and sparse-CSR `A` / `B`. The reverse-communication
-//! interface (`?feast_srci` / `?feast_hrci`) is not yet wrapped.
+//! interface (`?feast_srci` / `?feast_hrci`) is in [`rci`].
+
+pub mod rci;
 
 use core::ffi::c_char;
 

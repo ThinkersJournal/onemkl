@@ -5,7 +5,7 @@
 
 use approx::assert_abs_diff_eq;
 
-use onemkl::dss::{Definite, Dss, IndexBase, Symmetry};
+use onemkl::dss::{Definite, Dss, IndexBase, Ordering, SolveOptions, Symmetry};
 
 #[test]
 fn solve_real_3x3_spd() {
@@ -140,4 +140,102 @@ fn inertia_for_indefinite_matrix() {
     assert_eq!(inertia.positive, 1);
     assert_eq!(inertia.negative, 2);
     assert_eq!(inertia.zero, 0);
+}
+
+fn spd_dss() -> Dss<f64> {
+    let row_ptr = vec![1, 3, 5, 6];
+    let col_idx = vec![1, 2, 2, 3, 3];
+    let mut dss = Dss::<f64>::new().unwrap();
+    dss.define_structure(
+        Symmetry::Symmetric,
+        3,
+        3,
+        &row_ptr,
+        &col_idx,
+        IndexBase::One,
+    )
+    .unwrap();
+    dss
+}
+
+#[test]
+fn every_ordering_gives_the_same_solution() {
+    let values = vec![4.0_f64, -1.0, 4.0, -1.0, 4.0];
+    let b = vec![3.0_f64, 2.0, 3.0];
+    for ordering in [
+        Ordering::Auto,
+        Ordering::Option1,
+        Ordering::Metis,
+        Ordering::MetisOpenMp,
+    ] {
+        let mut dss = spd_dss();
+        dss.reorder_with(ordering).unwrap();
+        dss.factor_real(Definite::PositiveDefinite, &values)
+            .unwrap();
+        let mut x = vec![0.0_f64; 3];
+        dss.solve_real(&b, 1, &mut x).unwrap();
+        for v in &x {
+            assert_abs_diff_eq!(*v, 1.0, epsilon = 1e-10);
+        }
+    }
+}
+
+#[test]
+fn user_permutation_and_bad_length() {
+    let values = vec![4.0_f64, -1.0, 4.0, -1.0, 4.0];
+    let b = vec![3.0_f64, 2.0, 3.0];
+    let mut dss = spd_dss();
+    assert!(dss.reorder_with_permutation(&[1, 2]).is_err());
+    dss.reorder_with_permutation(&[3, 2, 1]).unwrap();
+    dss.factor_real(Definite::PositiveDefinite, &values)
+        .unwrap();
+    let mut x = vec![0.0_f64; 3];
+    dss.solve_real(&b, 1, &mut x).unwrap();
+    for v in &x {
+        assert_abs_diff_eq!(*v, 1.0, epsilon = 1e-10);
+    }
+}
+
+#[test]
+fn refinement_flag_and_transpose_solve() {
+    // A = [[2,1,0],[0,3,1],[1,0,4]] (non-symmetric), 1-based CSR.
+    let row_ptr = vec![1, 3, 5, 7];
+    let col_idx = vec![1, 2, 2, 3, 1, 3];
+    let values = vec![2.0_f64, 1.0, 3.0, 1.0, 1.0, 4.0];
+    let mut dss = Dss::<f64>::new().unwrap();
+    dss.define_structure(
+        Symmetry::NonSymmetric,
+        3,
+        3,
+        &row_ptr,
+        &col_idx,
+        IndexBase::One,
+    )
+    .unwrap();
+    dss.reorder().unwrap();
+    dss.factor_real(Definite::Indefinite, &values).unwrap();
+
+    // x = [1, 2, 3]: A x = [4, 9, 13], A^T x = [5, 7, 14].
+    for refinement in [None, Some(true), Some(false)] {
+        let mut x = vec![0.0_f64; 3];
+        let opts = SolveOptions {
+            refinement,
+            transpose: false,
+        };
+        dss.solve_real_with(opts, &[4.0, 9.0, 13.0], 1, &mut x)
+            .unwrap();
+        assert_abs_diff_eq!(x[0], 1.0, epsilon = 1e-10);
+        assert_abs_diff_eq!(x[1], 2.0, epsilon = 1e-10);
+        assert_abs_diff_eq!(x[2], 3.0, epsilon = 1e-10);
+    }
+    let mut x = vec![0.0_f64; 3];
+    let opts = SolveOptions {
+        refinement: None,
+        transpose: true,
+    };
+    dss.solve_real_with(opts, &[5.0, 7.0, 14.0], 1, &mut x)
+        .unwrap();
+    assert_abs_diff_eq!(x[0], 1.0, epsilon = 1e-10);
+    assert_abs_diff_eq!(x[1], 2.0, epsilon = 1e-10);
+    assert_abs_diff_eq!(x[2], 3.0, epsilon = 1e-10);
 }

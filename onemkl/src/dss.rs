@@ -83,6 +83,56 @@ impl Definite {
     }
 }
 
+/// Fill-reducing ordering used by [`Dss::reorder_with`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum Ordering {
+    /// MKL's default minimum-degree ordering (`MKL_DSS_AUTO_ORDER`).
+    #[default]
+    Auto,
+    /// `MKL_DSS_OPTION1_ORDER`.
+    Option1,
+    /// METIS nested dissection (`MKL_DSS_METIS_ORDER`).
+    Metis,
+    /// Parallel METIS (`MKL_DSS_METIS_OPENMP_ORDER`).
+    MetisOpenMp,
+}
+
+impl Ordering {
+    fn as_opt(self) -> MKL_INT {
+        (match self {
+            Self::Auto => sys::MKL_DSS_AUTO_ORDER,
+            Self::Option1 => sys::MKL_DSS_OPTION1_ORDER,
+            Self::Metis => sys::MKL_DSS_METIS_ORDER,
+            Self::MetisOpenMp => sys::MKL_DSS_METIS_OPENMP_ORDER,
+        }) as MKL_INT
+    }
+}
+
+/// Options for [`Dss::solve_real_with`] / [`Dss::solve_complex_with`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub struct SolveOptions {
+    /// `Some(true)` forces iterative refinement on, `Some(false)` off,
+    /// `None` leaves MKL's default.
+    pub refinement: Option<bool>,
+    /// Solve `Aᵀ X = B` instead of `A X = B` (`MKL_DSS_TRANSPOSE_SOLVE`).
+    pub transpose: bool,
+}
+
+impl SolveOptions {
+    fn as_opt(self) -> MKL_INT {
+        let mut o = sys::MKL_DSS_DEFAULTS;
+        match self.refinement {
+            Some(true) => o |= sys::MKL_DSS_REFINEMENT_ON,
+            Some(false) => o |= sys::MKL_DSS_REFINEMENT_OFF,
+            None => {}
+        }
+        if self.transpose {
+            o |= sys::MKL_DSS_TRANSPOSE_SOLVE;
+        }
+        o as MKL_INT
+    }
+}
+
 /// Index base for input CSR arrays.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum IndexBase {
@@ -234,6 +284,27 @@ impl<T> Dss<T> {
         check_dss(status)
     }
 
+    /// Reorder with a chosen fill-reducing [`Ordering`].
+    pub fn reorder_with(&mut self, ordering: Ordering) -> Result<()> {
+        let opt = ordering.as_opt();
+        let perm: [MKL_INT; 0] = [];
+        let status = unsafe { sys::dss_reorder_(&mut self.handle, &opt, perm.as_ptr()) };
+        check_dss(status)
+    }
+
+    /// Reorder with a caller-supplied permutation (`MKL_DSS_MY_ORDER`).
+    ///
+    /// `perm` must hold `n` entries and is passed to MKL unchanged (use the
+    /// same index base as given to [`define_structure`](Self::define_structure)).
+    pub fn reorder_with_permutation(&mut self, perm: &[MKL_INT]) -> Result<()> {
+        if perm.len() != self.n {
+            return Err(Error::InvalidArgument("perm must hold n entries"));
+        }
+        let opt = sys::MKL_DSS_MY_ORDER as MKL_INT;
+        let status = unsafe { sys::dss_reorder_(&mut self.handle, &opt, perm.as_ptr()) };
+        check_dss(status)
+    }
+
     /// Time spent in the reorder phase, in seconds.
     pub fn reorder_time(&mut self) -> Result<f64> {
         Ok(self.read_statistics("ReorderTime", 1)?[0])
@@ -345,13 +416,24 @@ impl Dss<f64> {
     /// Solve `A * X = B` for real `B`. `b` and `x` are interpreted as
     /// `n × nrhs` column-major matrices.
     pub fn solve_real(&mut self, b: &[f64], nrhs: MKL_INT, x: &mut [f64]) -> Result<()> {
+        self.solve_real_with(SolveOptions::default(), b, nrhs, x)
+    }
+
+    /// [`solve_real`](Self::solve_real) with [`SolveOptions`].
+    pub fn solve_real_with(
+        &mut self,
+        options: SolveOptions,
+        b: &[f64],
+        nrhs: MKL_INT,
+        x: &mut [f64],
+    ) -> Result<()> {
         self.check_solve(b.len(), x.len(), nrhs)?;
         if self.complex {
             return Err(Error::InvalidArgument(
                 "solve_real on a structure defined with a complex Symmetry",
             ));
         }
-        let opt: MKL_INT = sys::MKL_DSS_DEFAULTS as MKL_INT;
+        let opt: MKL_INT = options.as_opt();
         let status = unsafe {
             sys::dss_solve_real_(
                 &mut self.handle,
@@ -384,13 +466,24 @@ impl Dss<Complex64> {
         nrhs: MKL_INT,
         x: &mut [Complex64],
     ) -> Result<()> {
+        self.solve_complex_with(SolveOptions::default(), b, nrhs, x)
+    }
+
+    /// [`solve_complex`](Self::solve_complex) with [`SolveOptions`].
+    pub fn solve_complex_with(
+        &mut self,
+        options: SolveOptions,
+        b: &[Complex64],
+        nrhs: MKL_INT,
+        x: &mut [Complex64],
+    ) -> Result<()> {
         self.check_solve(b.len(), x.len(), nrhs)?;
         if !self.complex {
             return Err(Error::InvalidArgument(
                 "solve_complex on a structure defined with a real Symmetry",
             ));
         }
-        let opt: MKL_INT = sys::MKL_DSS_DEFAULTS as MKL_INT;
+        let opt: MKL_INT = options.as_opt();
         let status = unsafe {
             sys::dss_solve_complex_(
                 &mut self.handle,

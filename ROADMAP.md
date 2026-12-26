@@ -130,7 +130,7 @@ Move every domain currently at MVP up to Common. Specifically:
   VSL_*Corr*)~~ (done — `Conv1d` / `Corr1d` plus `convolve_1d` /
   `correlate_1d` free functions); ~~summary statistics
   (mean/variance)~~ (done — `SummaryStats::{mean, variance, min, max,
-  sum}`); covariance / order statistics / quantiles; remaining BRNGs
+  sum}`); ~~covariance, correlation~~ (done: `SummaryStats::covariance_correlation`), ~~quantiles~~ (done: `quantiles`, `stream_quantiles`), robust and partial covariance (done); not wrapped: skewness / kurtosis, order statistics, grouped / pooled covariance; remaining BRNGs
   and method codes.
 - **FFT**: ~~multi-dimensional, real-input variants, configurable
   scaling~~ (done — `complex_nd` / `real_nd` plus `*_with_scales`

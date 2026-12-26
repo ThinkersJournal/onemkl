@@ -4,7 +4,7 @@ All notable changes to this project are documented in this file. The
 format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
-## Unreleased (version to be allocated by pm-assist; additive, not breaking)
+## 0.10.5 - 2026-12-26 (allocated by pm-assist; additive, not breaking)
 
 - **data-fitting:** `LookupInterpolant1d` wraps `DF_LOOKUP_INTERPOLANT` (shipped in 0.10.4 but omitted from its entry below): values at exact knots in any site order; any other site, including outside the range, returns `VslStatus(-1022)` (`DF_ERROR_BAD_SITE`). Measured on oneMKL 2026.2, WSL Linux x86_64 lp64, f64 ONLY.
 - dev-dependency `approx` 0.5 -> 0.7 (tests only; no public API change).

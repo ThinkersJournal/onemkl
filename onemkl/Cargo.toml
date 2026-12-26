@@ -83,5 +83,5 @@ num-traits = { workspace = true }
 half = { workspace = true, optional = true }
 
 [dev-dependencies]
-approx = "0.5"
+approx = "0.7"
 tempfile = "3"

@@ -4,7 +4,7 @@ All notable changes to this project are documented in this file. The
 format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
-## Unreleased (version to be allocated by pm-assist; additive for callers, **Breaking** for external implementors of `SsScalar`)
+## 0.11.0 - 2026-12-27 (allocated by pm-assist; additive for callers, **Breaking** for external implementors of `SsScalar`)
 
 - **rng:** `SummaryStats::covariance_correlation()` returns a `CovCor { mean, covariance, correlation }` (full row-major `p x p` matrices, `n - 1` divisor) via `vsl?SSEditCovCor`; `SsScalar` (a public, unsealed trait) gains the required method `ss_edit_cov_cor`: **breaking** for code outside the crate that implements it (none known); additive for every caller of `SummaryStats`. Measured on oneMKL 2026.2, WSL Linux x86_64 lp64, f64 ONLY (2 variables, 5 observations; 1 new test in `rng_summary_stats`): means, covariances and off-diagonal correlations match a hand computation; oneMKL leaves the variances on the correlation diagonal, so the wrapper sets that diagonal to 1 where the variance is nonzero. UNMEASURED: f32, weights, a zero-variance variable, larger `p`, packed / triangular storage (not exposed), ilp64, Windows, macOS.
 

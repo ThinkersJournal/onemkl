@@ -5,7 +5,8 @@
 
 use approx::assert_abs_diff_eq;
 
-use onemkl::dss::{Definite, Dss, IndexBase, Ordering, SolveOptions, Symmetry};
+use num_complex::Complex64;
+use onemkl::dss::{Definite, Dss, IndexBase, Ordering, SolveOptions, SolveStep, Symmetry};
 
 #[test]
 fn solve_real_3x3_spd() {
@@ -238,4 +239,116 @@ fn refinement_flag_and_transpose_solve() {
     assert_abs_diff_eq!(x[0], 1.0, epsilon = 1e-10);
     assert_abs_diff_eq!(x[1], 2.0, epsilon = 1e-10);
     assert_abs_diff_eq!(x[2], 3.0, epsilon = 1e-10);
+}
+
+const STEPS: [SolveStep; 3] = [SolveStep::Forward, SolveStep::Diagonal, SolveStep::Backward];
+
+/// Forward, diagonal and backward in turn must equal the full solve.
+fn check_steps(
+    symmetry: Symmetry,
+    definite: Definite,
+    row_ptr: &[i32],
+    col_idx: &[i32],
+    values: &[f64],
+    b: &[f64],
+) {
+    let mut dss = Dss::<f64>::new().unwrap();
+    dss.define_structure(symmetry, 3, 3, row_ptr, col_idx, IndexBase::One)
+        .unwrap();
+    dss.reorder().unwrap();
+    dss.factor_real(definite, values).unwrap();
+    let mut full = vec![0.0_f64; 3];
+    dss.solve_real(b, 1, &mut full).unwrap();
+    let mut cur = b.to_vec();
+    for step in STEPS {
+        let mut next = vec![0.0_f64; 3];
+        dss.solve_real_step(step, &cur, 1, &mut next).unwrap();
+        cur = next;
+    }
+    for (a, f) in cur.iter().zip(&full) {
+        assert_abs_diff_eq!(*a, *f, epsilon = 1e-10);
+    }
+}
+
+#[test]
+fn partial_solves_compose_spd() {
+    check_steps(
+        Symmetry::Symmetric,
+        Definite::PositiveDefinite,
+        &[1, 3, 5, 6],
+        &[1, 2, 2, 3, 3],
+        &[4.0, -1.0, 4.0, -1.0, 4.0],
+        &[3.0, 2.0, 3.0],
+    );
+}
+
+#[test]
+fn partial_solves_compose_indefinite() {
+    check_steps(
+        Symmetry::Symmetric,
+        Definite::Indefinite,
+        &[1, 3, 5, 6],
+        &[1, 2, 2, 3, 3],
+        &[2.0, 1.0, 0.0, 1.0, -3.0],
+        &[1.0, 2.0, 3.0],
+    );
+}
+
+#[test]
+fn partial_solves_compose_non_symmetric() {
+    check_steps(
+        Symmetry::NonSymmetric,
+        Definite::Indefinite,
+        &[1, 3, 5, 7],
+        &[1, 2, 2, 3, 1, 3],
+        &[2.0, 1.0, 3.0, 1.0, 1.0, 4.0],
+        &[4.0, 9.0, 13.0],
+    );
+}
+
+#[test]
+fn partial_solves_compose_complex_and_reject_wrong_type() {
+    let c = Complex64::new;
+    let mut dss = Dss::<Complex64>::new().unwrap();
+    dss.define_structure(
+        Symmetry::NonSymmetricComplex,
+        2,
+        2,
+        &[1, 3, 4],
+        &[1, 2, 2],
+        IndexBase::One,
+    )
+    .unwrap();
+    dss.reorder().unwrap();
+    dss.factor_complex(
+        Definite::Indefinite,
+        &[c(2.0, 1.0), c(1.0, -1.0), c(3.0, 2.0)],
+    )
+    .unwrap();
+    // x = [1, i] gives b = [(2+i) + (1-i)i, (3+2i)i] = [3+2i, -2+3i].
+    let mut cur = vec![c(3.0, 2.0), c(-2.0, 3.0)];
+    for step in STEPS {
+        let mut next = vec![c(0.0, 0.0); 2];
+        dss.solve_complex_step(step, &cur, 1, &mut next).unwrap();
+        cur = next;
+    }
+    assert_abs_diff_eq!(cur[0].re, 1.0, epsilon = 1e-10);
+    assert_abs_diff_eq!(cur[0].im, 0.0, epsilon = 1e-10);
+    assert_abs_diff_eq!(cur[1].re, 0.0, epsilon = 1e-10);
+    assert_abs_diff_eq!(cur[1].im, 1.0, epsilon = 1e-10);
+
+    let mut real = spd_dss();
+    let mut x = vec![c(0.0, 0.0); 3];
+    let b = x.clone();
+    let mut wrong = Dss::<Complex64>::new().unwrap();
+    assert!(
+        wrong
+            .solve_complex_step(SolveStep::Forward, &b, 1, &mut x)
+            .is_err()
+    );
+    let mut short = vec![0.0_f64; 2];
+    assert!(
+        real.solve_real_step(SolveStep::Forward, &[1.0, 2.0, 3.0], 1, &mut short)
+            .is_err()
+    );
 }

@@ -377,3 +377,22 @@ fn skewness_and_excess_kurtosis_match_the_measured_convention() {
     assert_abs_diff_eq!(r.skewness[0], 0.8145870119269027, epsilon = 1e-9);
     assert_abs_diff_eq!(r.kurtosis[0], -1.2156799999999988, epsilon = 1e-9);
 }
+
+#[test]
+fn order_statistics_sort_each_variable_separately() {
+    // Two variables of six observations, with a repeat and negatives.
+    let data = [
+        5.0_f64, -1.0, 3.0, 3.0, 9.0, 0.0, // variable 0
+        2.0, 8.0, -7.0, 4.0, 1.0, 6.0, // variable 1
+    ];
+    let mut ss = SummaryStats::<f64>::new(&data, 2, 6).unwrap();
+    let r = ss.order_statistics().unwrap();
+    assert_eq!(
+        r,
+        [-1.0, 0.0, 3.0, 3.0, 5.0, 9.0, -7.0, 1.0, 2.0, 4.0, 6.0, 8.0]
+    );
+    // The task stays usable, and the input was not reordered.
+    let mean = ss.mean().unwrap();
+    assert_abs_diff_eq!(mean[0], 19.0 / 6.0, epsilon = 1e-12);
+    assert_eq!(data[0], 5.0);
+}

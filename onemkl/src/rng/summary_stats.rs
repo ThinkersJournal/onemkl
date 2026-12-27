@@ -767,6 +767,38 @@ impl<'data, T: SsScalar> SummaryStats<'data, T> {
         Ok(out)
     }
 
+    /// Order statistics (`VSL_SS_ORDER_STATS`): each variable's observations
+    /// sorted in ascending order, laid out as the input data is
+    /// (`num_variables x num_observations`, variable `i` at
+    /// `result[i * num_observations ..]`). The input is not modified.
+    /// Measured on oneMKL 2026.2 (WSL Linux x86_64 lp64, f64); `NaN`
+    /// observations and weights are UNMEASURED.
+    pub fn order_statistics(&mut self) -> Result<Vec<T>> {
+        // oneMKL takes the order-statistics buffer through the quantile
+        // editor, so one quantile (the median) is registered and discarded.
+        let order_n: MKL_INT = 1;
+        let order = [T::from_f64(0.5)];
+        let mut quantile = vec![T::default(); self.p];
+        let mut out = vec![T::default(); self.p * self._n];
+        let storage: MKL_INT = sys::VSL_SS_MATRIX_STORAGE_ROWS as MKL_INT;
+        let status = unsafe {
+            T::ss_edit_quantiles(
+                self.task,
+                &order_n,
+                order.as_ptr(),
+                quantile.as_mut_ptr(),
+                out.as_mut_ptr(),
+                &storage,
+            )
+        };
+        check_vsl(status)?;
+        let estimates = (sys::VSL_SS_QUANTS | sys::VSL_SS_ORDER_STATS) as u64;
+        let status =
+            unsafe { T::ss_compute(self.task, estimates, sys::VSL_SS_METHOD_FAST as MKL_INT) };
+        check_vsl(status)?;
+        Ok(out)
+    }
+
     /// Streaming-quantile estimator (Zhang-Wang, `VSL_SS_METHOD_SQUANTS_ZW`).
     /// Returns the same `num_variables × orders.len()` layout as
     /// [`Self::quantiles`].

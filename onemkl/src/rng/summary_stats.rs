@@ -166,6 +166,24 @@ pub trait SsScalar: Copy + Default + 'static {
         pcor_storage: *const MKL_INT,
     ) -> c_int;
 
+    /// Raw `ss_edit_cov_cor` call (`vsl?SSEditCovCor`).
+    ///
+    /// # Safety
+    ///
+    /// `task` must be a live `VSLSSTaskPtr` from `ss_new_task` that has not been deleted, and must not be used from another thread during the call.
+    /// `mean` is valid for writes of `p` elements; `cov` and `cor` are valid for writes of `p * p` elements (full storage); each `*_storage` points to one `MKL_INT` (a `VSL_SS_MATRIX_STORAGE_*`).
+    /// **Pointer retention:** the task stores the pointers it is given; each buffer must stay allocated at a stable address, and not be accessed through Rust references, until the task has been deleted or the pointers replaced, including across every `ss_compute` call.
+    /// A non-zero return is the VSL status. The MKL library must be linked and usable.
+    /// Extents are from the MKL documentation, not guard-page probed.
+    unsafe fn ss_edit_cov_cor(
+        task: VSLSSTaskPtr,
+        mean: *mut Self,
+        cov: *mut Self,
+        cov_storage: *const MKL_INT,
+        cor: *mut Self,
+        cor_storage: *const MKL_INT,
+    ) -> c_int;
+
     /// Raw `ss_edit_robust_covariance` call.
     ///
     /// # Safety
@@ -237,7 +255,7 @@ macro_rules! impl_ss_scalar {
         moments=$moments:ident, compute=$compute:ident,
         quantiles=$quantiles:ident, stream_quantiles=$stream_quantiles:ident,
         robust_cov=$robust_cov:ident, outliers=$outliers:ident,
-        missing=$missing:ident, partial=$partial:ident,
+        missing=$missing:ident, partial=$partial:ident, covcor=$covcor:ident,
         marker=$marker:expr,
     ) => {
         impl SsScalar for $ty {
@@ -350,6 +368,16 @@ macro_rules! impl_ss_scalar {
                     )
                 }
             }
+            unsafe fn ss_edit_cov_cor(
+                task: VSLSSTaskPtr,
+                mean: *mut Self,
+                cov: *mut Self,
+                cov_storage: *const MKL_INT,
+                cor: *mut Self,
+                cor_storage: *const MKL_INT,
+            ) -> c_int {
+                unsafe { sys::$covcor(task, mean, cov, cov_storage, cor, cor_storage) }
+            }
             unsafe fn ss_edit_robust_covariance(
                 task: VSLSSTaskPtr,
                 cov_storage: *const MKL_INT,
@@ -413,6 +441,7 @@ impl_ss_scalar!(
     outliers = vslsSSEditOutliersDetection,
     missing = vslsSSEditMissingValues,
     partial = vslsSSEditPartialCovCor,
+    covcor = vslsSSEditCovCor,
     marker = 0xFFC0_0000,
 );
 impl_ss_scalar!(
@@ -427,6 +456,7 @@ impl_ss_scalar!(
     outliers = vsldSSEditOutliersDetection,
     missing = vsldSSEditMissingValues,
     partial = vsldSSEditPartialCovCor,
+    covcor = vsldSSEditCovCor,
     marker = 0xFFF8_0000_0000_0000,
 );
 
@@ -438,6 +468,17 @@ pub enum PartialRole {
     Conditioning,
     /// A component of Y: the variables whose partial covariance is returned.
     Target,
+}
+
+/// Result of [`SummaryStats::covariance_correlation`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct CovCor<T> {
+    /// Per-variable mean (`num_variables` entries).
+    pub mean: Vec<T>,
+    /// Covariance matrix, `num_variables x num_variables`, full row-major.
+    pub covariance: Vec<T>,
+    /// Correlation matrix, `num_variables x num_variables`, full row-major.
+    pub correlation: Vec<T>,
 }
 
 /// Result of [`SummaryStats::partial_covariance`].
@@ -827,6 +868,52 @@ impl<'data, T: SsScalar> SummaryStats<'data, T> {
         };
         check_vsl(status)?;
         Ok((mean, cov))
+    }
+
+    /// Mean, covariance matrix and correlation matrix of the variables
+    /// (`vsl?SSEditCovCor`, estimates `VSL_SS_MEAN | VSL_SS_COV |
+    /// VSL_SS_COR`). Both matrices are `num_variables x num_variables`, full
+    /// row-major storage. See [`CovCor`]. Covariance uses the `n - 1` divisor.
+    /// oneMKL leaves the variances on the correlation matrix's diagonal; this
+    /// method sets each diagonal entry to 1 when that variable's variance is
+    /// not zero (a zero-variance variable is returned as oneMKL gave it).
+    /// Measured on oneMKL 2026.2, WSL Linux x86_64 lp64, f64 only (`p = 2`,
+    /// `n = 5`).
+    pub fn covariance_correlation(&mut self) -> Result<CovCor<T>> {
+        let full: MKL_INT = sys::VSL_SS_MATRIX_STORAGE_FULL as MKL_INT;
+        let pp = self.p * self.p;
+        let mut mean = vec![T::default(); self.p];
+        let mut cov = vec![T::default(); pp];
+        let mut cor = vec![T::default(); pp];
+        let status = unsafe {
+            T::ss_edit_cov_cor(
+                self.task,
+                mean.as_mut_ptr(),
+                cov.as_mut_ptr(),
+                &full,
+                cor.as_mut_ptr(),
+                &full,
+            )
+        };
+        check_vsl(status)?;
+        let estimates = (sys::VSL_SS_MEAN | sys::VSL_SS_COV | sys::VSL_SS_COR) as u64;
+        let status =
+            unsafe { T::ss_compute(self.task, estimates, sys::VSL_SS_METHOD_FAST as MKL_INT) };
+        check_vsl(status)?;
+        // Measured (oneMKL 2026.2, WSL Linux x86_64 lp64, f64, p = 2, n = 5):
+        // the off-diagonal correlations are right but the diagonal keeps the
+        // variances, so set it to 1 where the variance is nonzero. A variable
+        // with zero variance is left exactly as oneMKL returned it (UNMEASURED).
+        for i in 0..self.p {
+            if cov[i * self.p + i].weight_value().is_some_and(|v| v > 0.0) {
+                cor[i * self.p + i] = T::from_f64(1.0);
+            }
+        }
+        Ok(CovCor {
+            mean,
+            covariance: cov,
+            correlation: cor,
+        })
     }
 
     /// Partial covariance and correlation of the `Target` variables given

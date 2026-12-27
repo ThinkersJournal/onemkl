@@ -319,3 +319,37 @@ mod partial {
         }
     }
 }
+
+#[test]
+fn covariance_and_correlation_of_two_variables() {
+    // x = [1, 2, 3, 4, 5], y = [2, 4, 6, 8, 11]; variable i occupies data[i*5..].
+    let data = [1.0_f64, 2.0, 3.0, 4.0, 5.0, 2.0, 4.0, 6.0, 8.0, 11.0];
+    let mut ss = SummaryStats::<f64>::new(&data, 2, 5).unwrap();
+    let r = ss.covariance_correlation().unwrap();
+    // Reference computed by hand with the n - 1 divisor.
+    let (mx, my) = (3.0_f64, 6.2_f64);
+    let sxx = 2.5;
+    let syy = [2.0_f64, 4.0, 6.0, 8.0, 11.0]
+        .iter()
+        .map(|v| (v - my) * (v - my))
+        .sum::<f64>()
+        / 4.0;
+    let sxy = [(1.0, 2.0), (2.0, 4.0), (3.0, 6.0), (4.0, 8.0), (5.0, 11.0)]
+        .iter()
+        .map(|(a, b)| (a - mx) * (b - my))
+        .sum::<f64>()
+        / 4.0;
+    assert_eq!(r.mean.len(), 2);
+    assert_abs_diff_eq!(r.mean[0], mx, epsilon = 1e-12);
+    assert_abs_diff_eq!(r.mean[1], my, epsilon = 1e-12);
+    assert_eq!(r.covariance.len(), 4);
+    assert_abs_diff_eq!(r.covariance[0], sxx, epsilon = 1e-12);
+    assert_abs_diff_eq!(r.covariance[1], sxy, epsilon = 1e-12);
+    assert_abs_diff_eq!(r.covariance[2], sxy, epsilon = 1e-12);
+    assert_abs_diff_eq!(r.covariance[3], syy, epsilon = 1e-12);
+    let rho = sxy / (sxx * syy).sqrt();
+    assert_abs_diff_eq!(r.correlation[0], 1.0, epsilon = 1e-12);
+    assert_abs_diff_eq!(r.correlation[1], rho, epsilon = 1e-12);
+    assert_abs_diff_eq!(r.correlation[2], rho, epsilon = 1e-12);
+    assert_abs_diff_eq!(r.correlation[3], 1.0, epsilon = 1e-12);
+}

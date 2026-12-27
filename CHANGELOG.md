@@ -4,6 +4,10 @@ All notable changes to this project are documented in this file. The
 format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## Unreleased (version to be allocated by pm-assist; additive, not breaking)
+
+- **rng:** `SummaryStats::skewness_kurtosis()` returns `SkewKurt { skewness, kurtosis }` per variable (`VSL_SS_SKEWNESS` / `VSL_SS_KURTOSIS`); the wrapper registers the raw and central moment buffers oneMKL needs and discards them. Additive. Measured on oneMKL 2026.2, WSL Linux x86_64 lp64, f64 ONLY, one variable `[1, 2, 3, 4, 10]` (1 new test in `rng_summary_stats`): skewness = `m3 / s^3` = 0.8145870119269027 and kurtosis = `m4 / s^4 - 3` = -1.2156799999999988 (excess kurtosis), where `m3`, `m4` are central moments divided by `n` and `s^2` is the `n - 1` variance. UNMEASURED: f32, weights, several variables, constant data (zero variance), ilp64, Windows, macOS.
+
 ## 0.11.0 - 2026-12-27 (allocated by pm-assist; additive for callers, **Breaking** for external implementors of `SsScalar`)
 
 - **rng:** `SummaryStats::covariance_correlation()` returns a `CovCor { mean, covariance, correlation }` (full row-major `p x p` matrices, `n - 1` divisor) via `vsl?SSEditCovCor`; `SsScalar` (a public, unsealed trait) gains the required method `ss_edit_cov_cor`: **breaking** for code outside the crate that implements it (none known); additive for every caller of `SummaryStats`. Measured on oneMKL 2026.2, WSL Linux x86_64 lp64, f64 ONLY (2 variables, 5 observations; 1 new test in `rng_summary_stats`): means, covariances and off-diagonal correlations match a hand computation; oneMKL leaves the variances on the correlation diagonal, so the wrapper sets that diagonal to 1 where the variance is nonzero. UNMEASURED: f32, weights, a zero-variance variable, larger `p`, packed / triangular storage (not exposed), ilp64, Windows, macOS.

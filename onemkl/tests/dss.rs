@@ -247,8 +247,8 @@ const STEPS: [SolveStep; 3] = [SolveStep::Forward, SolveStep::Diagonal, SolveSte
 fn check_steps(
     symmetry: Symmetry,
     definite: Definite,
-    row_ptr: &[i32],
-    col_idx: &[i32],
+    row_ptr: &[onemkl_sys::MKL_INT],
+    col_idx: &[onemkl_sys::MKL_INT],
     values: &[f64],
     b: &[f64],
 ) {

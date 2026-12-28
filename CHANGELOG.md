@@ -4,7 +4,7 @@ All notable changes to this project are documented in this file. The
 format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
-## Unreleased
+## 0.11.2 - 2026-12-28 (allocated by pm-assist; fix, not breaking)
 
 - **rng:** In 0.2.0 to 0.7.1 (all yanked), 0.8.1, 0.8.3, 0.9.0 and 0.9.2, `BasicRng::Rdrand` returned a predictable pseudo-random sequence instead of hardware random numbers; it now uses the hardware source and ignores the seed.
 

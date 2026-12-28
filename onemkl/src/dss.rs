@@ -133,6 +133,39 @@ impl SolveOptions {
     }
 }
 
+/// One stage of a factored solve, for [`Dss::solve_real_step`] and
+/// [`Dss::solve_complex_step`].
+///
+/// Running `Forward`, `Diagonal` and `Backward` in that order, each one
+/// taking the previous output as its right-hand side, matched the full solve
+/// of `A X = B` on the small matrices in `tests/dss.rs` (oneMKL 2026.2).
+/// What one stage returns on its own depends on the factorization oneMKL
+/// chose; see the oneMKL DSS reference.
+///
+/// The steps can be less accurate than [`Dss::solve_real`]: for a symmetric
+/// indefinite matrix with a zero diagonal (3x3) the composed result was off
+/// by about `1.2e-7` while the full solve was accurate to rounding. Check the
+/// residual if the matrix may need pivoting.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SolveStep {
+    /// `MKL_DSS_FORWARD_SOLVE`.
+    Forward,
+    /// `MKL_DSS_DIAGONAL_SOLVE`.
+    Diagonal,
+    /// `MKL_DSS_BACKWARD_SOLVE`.
+    Backward,
+}
+
+impl SolveStep {
+    fn as_opt(self) -> MKL_INT {
+        (match self {
+            Self::Forward => sys::MKL_DSS_FORWARD_SOLVE,
+            Self::Diagonal => sys::MKL_DSS_DIAGONAL_SOLVE,
+            Self::Backward => sys::MKL_DSS_BACKWARD_SOLVE,
+        }) as MKL_INT
+    }
+}
+
 /// Index base for input CSR arrays.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum IndexBase {
@@ -445,6 +478,34 @@ impl Dss<f64> {
         };
         check_dss(status)
     }
+
+    /// Run one [`SolveStep`] of the solve for real `B`. Sizes are as for
+    /// [`solve_real`](Self::solve_real).
+    pub fn solve_real_step(
+        &mut self,
+        step: SolveStep,
+        b: &[f64],
+        nrhs: MKL_INT,
+        x: &mut [f64],
+    ) -> Result<()> {
+        self.check_solve(b.len(), x.len(), nrhs)?;
+        if self.complex {
+            return Err(Error::InvalidArgument(
+                "solve_real_step on a structure defined with a complex Symmetry",
+            ));
+        }
+        let opt = step.as_opt();
+        let status = unsafe {
+            sys::dss_solve_real_(
+                &mut self.handle,
+                &opt,
+                b.as_ptr().cast(),
+                &nrhs,
+                x.as_mut_ptr().cast(),
+            )
+        };
+        check_dss(status)
+    }
 }
 
 impl Dss<Complex64> {
@@ -484,6 +545,33 @@ impl Dss<Complex64> {
             ));
         }
         let opt: MKL_INT = options.as_opt();
+        let status = unsafe {
+            sys::dss_solve_complex_(
+                &mut self.handle,
+                &opt,
+                b.as_ptr().cast(),
+                &nrhs,
+                x.as_mut_ptr().cast(),
+            )
+        };
+        check_dss(status)
+    }
+
+    /// Run one [`SolveStep`] of the solve for complex `B`.
+    pub fn solve_complex_step(
+        &mut self,
+        step: SolveStep,
+        b: &[Complex64],
+        nrhs: MKL_INT,
+        x: &mut [Complex64],
+    ) -> Result<()> {
+        self.check_solve(b.len(), x.len(), nrhs)?;
+        if !self.complex {
+            return Err(Error::InvalidArgument(
+                "solve_complex_step on a structure defined with a real Symmetry",
+            ));
+        }
+        let opt = step.as_opt();
         let status = unsafe {
             sys::dss_solve_complex_(
                 &mut self.handle,

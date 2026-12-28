@@ -109,7 +109,7 @@ Move every domain currently at MVP up to Common. Specifically:
   state-managed wrapper and Schur fix remain as polish.
 - **DSS**: ~~complex matrices, statistics readout~~ (done — complex
   factor/solve already covered, plus `factor_time` / `peak_memory_kb`
-  / `determinant` / `inertia` etc.); ~~ordering choice, user permutation, refinement flag, transpose solve~~ (done: `Ordering`, `reorder_with`, `SolveOptions`); not wrapped: forward / diagonal / backward / conjugate partial solves, out-of-core, message levels.
+  / `determinant` / `inertia` etc.); ~~ordering choice, user permutation, refinement flag, transpose solve~~ (done: `Ordering`, `reorder_with`, `SolveOptions`); ~~forward / diagonal / backward partial solves~~ (done: `SolveStep`); not wrapped: the conjugate solve flag, out-of-core, message levels.
 - **ISS**: ~~expose `?cg_get`/`?fgmres_get` reasoning codes; full RCI
   surface for users who want to drive their own loop~~ (done —
   `IssResult` plus `CgSession` / `FgmresSession` with `step` →
@@ -130,7 +130,7 @@ Move every domain currently at MVP up to Common. Specifically:
   VSL_*Corr*)~~ (done — `Conv1d` / `Corr1d` plus `convolve_1d` /
   `correlate_1d` free functions); ~~summary statistics
   (mean/variance)~~ (done — `SummaryStats::{mean, variance, min, max,
-  sum}`); ~~covariance, correlation~~ (done: `SummaryStats::covariance_correlation`), ~~quantiles~~ (done: `quantiles`, `stream_quantiles`), robust and partial covariance (done); not wrapped: skewness / kurtosis, order statistics, grouped / pooled covariance; remaining BRNGs
+  sum}`); ~~covariance, correlation~~ (done: `SummaryStats::covariance_correlation`), ~~quantiles~~ (done: `quantiles`, `stream_quantiles`), robust and partial covariance (done); ~~skewness / kurtosis~~ (done: `skewness_kurtosis`); ~~order statistics~~ (done: `order_statistics`); not wrapped: grouped / pooled covariance; remaining BRNGs
   and method codes.
 - **FFT**: ~~multi-dimensional, real-input variants, configurable
   scaling~~ (done — `complex_nd` / `real_nd` plus `*_with_scales`

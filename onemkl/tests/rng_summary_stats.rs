@@ -353,3 +353,67 @@ fn covariance_and_correlation_of_two_variables() {
     assert_abs_diff_eq!(r.correlation[2], rho, epsilon = 1e-12);
     assert_abs_diff_eq!(r.correlation[3], 1.0, epsilon = 1e-12);
 }
+
+#[test]
+fn skewness_and_excess_kurtosis_match_the_measured_convention() {
+    // Measured on oneMKL 2026.2: third and fourth central moments divide by
+    // n, the variance divides by n - 1, and kurtosis is the excess (minus 3).
+    let data = [1.0_f64, 2.0, 3.0, 4.0, 10.0];
+    let mut ss = SummaryStats::<f64>::new(&data, 1, 5).unwrap();
+    let r = ss.skewness_kurtosis().unwrap();
+    let n = 5.0_f64;
+    let mean = data.iter().sum::<f64>() / n;
+    let central = |k: i32| data.iter().map(|v| (v - mean).powi(k)).sum::<f64>() / n;
+    let var = data.iter().map(|v| (v - mean) * (v - mean)).sum::<f64>() / (n - 1.0);
+    assert_eq!(r.skewness.len(), 1);
+    assert_eq!(r.kurtosis.len(), 1);
+    assert_abs_diff_eq!(r.skewness[0], central(3) / var.powf(1.5), epsilon = 1e-10);
+    assert_abs_diff_eq!(
+        r.kurtosis[0],
+        central(4) / (var * var) - 3.0,
+        epsilon = 1e-10
+    );
+    // Literal values read from oneMKL, so the formulas above cannot drift together.
+    assert_abs_diff_eq!(r.skewness[0], 0.8145870119269027, epsilon = 1e-9);
+    assert_abs_diff_eq!(r.kurtosis[0], -1.2156799999999988, epsilon = 1e-9);
+}
+
+#[test]
+fn order_statistics_sort_each_variable_separately() {
+    // Two variables of six observations, with a repeat and negatives.
+    let data = [
+        5.0_f64, -1.0, 3.0, 3.0, 9.0, 0.0, // variable 0
+        2.0, 8.0, -7.0, 4.0, 1.0, 6.0, // variable 1
+    ];
+    let mut ss = SummaryStats::<f64>::new(&data, 2, 6).unwrap();
+    let r = ss.order_statistics().unwrap();
+    assert_eq!(
+        r,
+        [-1.0, 0.0, 3.0, 3.0, 5.0, 9.0, -7.0, 1.0, 2.0, 4.0, 6.0, 8.0]
+    );
+    // The task stays usable, and the input was not reordered.
+    let mean = ss.mean().unwrap();
+    assert_abs_diff_eq!(mean[0], 19.0 / 6.0, epsilon = 1e-12);
+    assert_eq!(data[0], 5.0);
+}
+
+#[test]
+fn skewness_and_kurtosis_are_per_variable() {
+    // Variable 0 then variable 1, five observations each.
+    let data = [1.0_f64, 2.0, 3.0, 4.0, 10.0, -8.0, 1.0, 2.0, 3.0, 4.0];
+    let mut ss = SummaryStats::<f64>::new(&data, 2, 5).unwrap();
+    let r = ss.skewness_kurtosis().unwrap();
+    assert_eq!(r.skewness.len(), 2);
+    assert_eq!(r.kurtosis.len(), 2);
+    for (i, v) in data.chunks(5).enumerate() {
+        let mean = v.iter().sum::<f64>() / 5.0;
+        let central = |k: i32| v.iter().map(|x| (x - mean).powi(k)).sum::<f64>() / 5.0;
+        let var = central(2) * 5.0 / 4.0;
+        assert_abs_diff_eq!(r.skewness[i], central(3) / var.powf(1.5), epsilon = 1e-10);
+        assert_abs_diff_eq!(
+            r.kurtosis[i],
+            central(4) / (var * var) - 3.0,
+            epsilon = 1e-10
+        );
+    }
+}

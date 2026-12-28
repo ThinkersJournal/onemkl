@@ -481,6 +481,15 @@ pub struct CovCor<T> {
     pub correlation: Vec<T>,
 }
 
+/// Result of [`SummaryStats::skewness_kurtosis`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct SkewKurt<T> {
+    /// Per-variable skewness (`num_variables` entries).
+    pub skewness: Vec<T>,
+    /// Per-variable kurtosis (`num_variables` entries); see the method for the convention oneMKL uses.
+    pub kurtosis: Vec<T>,
+}
+
 /// Result of [`SummaryStats::partial_covariance`].
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
@@ -758,6 +767,38 @@ impl<'data, T: SsScalar> SummaryStats<'data, T> {
         Ok(out)
     }
 
+    /// Order statistics (`VSL_SS_ORDER_STATS`): each variable's observations
+    /// sorted in ascending order, laid out as the input data is
+    /// (`num_variables x num_observations`, variable `i` at
+    /// `result[i * num_observations ..]`). The input is not modified.
+    /// Measured on oneMKL 2026.2 (WSL Linux x86_64 lp64, f64); `NaN`
+    /// observations and weights are UNMEASURED.
+    pub fn order_statistics(&mut self) -> Result<Vec<T>> {
+        // oneMKL takes the order-statistics buffer through the quantile
+        // editor, so one quantile (the median) is registered and discarded.
+        let order_n: MKL_INT = 1;
+        let order = [T::from_f64(0.5)];
+        let mut quantile = vec![T::default(); self.p];
+        let mut out = vec![T::default(); self.p * self._n];
+        let storage: MKL_INT = sys::VSL_SS_MATRIX_STORAGE_ROWS as MKL_INT;
+        let status = unsafe {
+            T::ss_edit_quantiles(
+                self.task,
+                &order_n,
+                order.as_ptr(),
+                quantile.as_mut_ptr(),
+                out.as_mut_ptr(),
+                &storage,
+            )
+        };
+        check_vsl(status)?;
+        let estimates = (sys::VSL_SS_QUANTS | sys::VSL_SS_ORDER_STATS) as u64;
+        let status =
+            unsafe { T::ss_compute(self.task, estimates, sys::VSL_SS_METHOD_FAST as MKL_INT) };
+        check_vsl(status)?;
+        Ok(out)
+    }
+
     /// Streaming-quantile estimator (Zhang-Wang, `VSL_SS_METHOD_SQUANTS_ZW`).
     /// Returns the same `num_variables × orders.len()` layout as
     /// [`Self::quantiles`].
@@ -913,6 +954,73 @@ impl<'data, T: SsScalar> SummaryStats<'data, T> {
             mean,
             covariance: cov,
             correlation: cor,
+        })
+    }
+
+    /// Per-variable skewness and kurtosis (`VSL_SS_SKEWNESS`,
+    /// `VSL_SS_KURTOSIS`). The wrapper registers every raw and central moment
+    /// buffer oneMKL needs for them and discards the buffers. Measured on
+    /// oneMKL 2026.2 (WSL Linux x86_64 lp64, f64, one variable,
+    /// `[1, 2, 3, 4, 10]`): skewness = `m3 / s^3` and kurtosis = `m4 / s^4 - 3`
+    /// (the *excess* kurtosis), with `m3` and `m4` the third and fourth
+    /// central moments divided by `n` and `s^2` the variance with the `n - 1`
+    /// divisor. One dataset fixes these conventions only for that sample;
+    /// weights are UNMEASURED.
+    pub fn skewness_kurtosis(&mut self) -> Result<SkewKurt<T>> {
+        let p = self.p;
+        let mut mean = vec![T::default(); p];
+        let mut r2 = vec![T::default(); p];
+        let mut r3 = vec![T::default(); p];
+        let mut r4 = vec![T::default(); p];
+        let mut c2 = vec![T::default(); p];
+        let mut c3 = vec![T::default(); p];
+        let mut c4 = vec![T::default(); p];
+        let mut skew = vec![T::default(); p];
+        let mut kurt = vec![T::default(); p];
+        let status = unsafe {
+            T::ss_edit_moments(
+                self.task,
+                mean.as_mut_ptr(),
+                r2.as_mut_ptr(),
+                r3.as_mut_ptr(),
+                r4.as_mut_ptr(),
+                c2.as_mut_ptr(),
+                c3.as_mut_ptr(),
+                c4.as_mut_ptr(),
+            )
+        };
+        check_vsl(status)?;
+        let status = unsafe {
+            T::ss_edit_task(
+                self.task,
+                sys::VSL_SS_ED_SKEWNESS as MKL_INT,
+                skew.as_mut_ptr(),
+            )
+        };
+        check_vsl(status)?;
+        let status = unsafe {
+            T::ss_edit_task(
+                self.task,
+                sys::VSL_SS_ED_KURTOSIS as MKL_INT,
+                kurt.as_mut_ptr(),
+            )
+        };
+        check_vsl(status)?;
+        let estimates = (sys::VSL_SS_MEAN
+            | sys::VSL_SS_2R_MOM
+            | sys::VSL_SS_3R_MOM
+            | sys::VSL_SS_4R_MOM
+            | sys::VSL_SS_2C_MOM
+            | sys::VSL_SS_3C_MOM
+            | sys::VSL_SS_4C_MOM
+            | sys::VSL_SS_SKEWNESS
+            | sys::VSL_SS_KURTOSIS) as u64;
+        let status =
+            unsafe { T::ss_compute(self.task, estimates, sys::VSL_SS_METHOD_FAST as MKL_INT) };
+        check_vsl(status)?;
+        Ok(SkewKurt {
+            skewness: skew,
+            kurtosis: kurt,
         })
     }
 

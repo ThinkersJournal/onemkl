@@ -5,7 +5,8 @@
 
 use approx::assert_abs_diff_eq;
 
-use onemkl::dss::{Definite, Dss, IndexBase, Ordering, SolveOptions, Symmetry};
+use num_complex::Complex64;
+use onemkl::dss::{Definite, Dss, IndexBase, Ordering, SolveOptions, SolveStep, Symmetry};
 
 #[test]
 fn solve_real_3x3_spd() {
@@ -238,4 +239,172 @@ fn refinement_flag_and_transpose_solve() {
     assert_abs_diff_eq!(x[0], 1.0, epsilon = 1e-10);
     assert_abs_diff_eq!(x[1], 2.0, epsilon = 1e-10);
     assert_abs_diff_eq!(x[2], 3.0, epsilon = 1e-10);
+}
+
+const STEPS: [SolveStep; 3] = [SolveStep::Forward, SolveStep::Diagonal, SolveStep::Backward];
+
+/// Forward, diagonal and backward in turn must equal the full solve.
+fn check_steps(
+    symmetry: Symmetry,
+    definite: Definite,
+    row_ptr: &[onemkl_sys::MKL_INT],
+    col_idx: &[onemkl_sys::MKL_INT],
+    values: &[f64],
+    b: &[f64],
+    tolerance: f64,
+) {
+    let mut dss = Dss::<f64>::new().unwrap();
+    dss.define_structure(symmetry, 3, 3, row_ptr, col_idx, IndexBase::One)
+        .unwrap();
+    dss.reorder().unwrap();
+    dss.factor_real(definite, values).unwrap();
+    let nrhs = (b.len() / 3) as onemkl_sys::MKL_INT;
+    let mut full = vec![0.0_f64; b.len()];
+    dss.solve_real(b, nrhs, &mut full).unwrap();
+    let mut cur = b.to_vec();
+    for step in STEPS {
+        let mut next = vec![0.0_f64; b.len()];
+        dss.solve_real_step(step, &cur, nrhs, &mut next).unwrap();
+        cur = next;
+    }
+    for (a, f) in cur.iter().zip(&full) {
+        assert_abs_diff_eq!(*a, *f, epsilon = tolerance);
+    }
+}
+
+#[test]
+fn partial_solves_compose_spd() {
+    check_steps(
+        Symmetry::Symmetric,
+        Definite::PositiveDefinite,
+        &[1, 3, 5, 6],
+        &[1, 2, 2, 3, 3],
+        &[4.0, -1.0, 4.0, -1.0, 4.0],
+        &[3.0, 2.0, 3.0],
+        1e-10,
+    );
+}
+
+#[test]
+fn partial_solves_compose_indefinite() {
+    check_steps(
+        Symmetry::Symmetric,
+        Definite::Indefinite,
+        &[1, 3, 5, 6],
+        &[1, 2, 2, 3, 3],
+        &[2.0, 1.0, 0.0, 1.0, -3.0],
+        &[1.0, 2.0, 3.0],
+        1e-10,
+    );
+}
+
+#[test]
+fn partial_solves_compose_non_symmetric() {
+    check_steps(
+        Symmetry::NonSymmetric,
+        Definite::Indefinite,
+        &[1, 3, 5, 7],
+        &[1, 2, 2, 3, 1, 3],
+        &[2.0, 1.0, 3.0, 1.0, 1.0, 4.0],
+        // Two right-hand sides, column-major.
+        &[4.0, 9.0, 13.0, 3.0, -1.0, 2.0],
+        1e-10,
+    );
+}
+
+/// Zero diagonal with strong off-diagonals. Here the steps are less accurate
+/// than the full solve: on oneMKL 2026.2 the intermediate values reach about
+/// 4e8 and the composed result is off by about 1.2e-7.
+#[test]
+fn partial_solves_compose_zero_diagonal() {
+    check_steps(
+        Symmetry::Symmetric,
+        Definite::Indefinite,
+        &[1, 4, 6, 7],
+        &[1, 2, 3, 2, 3, 3],
+        &[0.0, 2.0, 1.0, 0.0, 1.0, 0.0],
+        &[1.0, 2.0, 3.0],
+        1e-6,
+    );
+}
+
+#[test]
+fn partial_solves_compose_complex() {
+    let c = Complex64::new;
+    let mut dss = Dss::<Complex64>::new().unwrap();
+    dss.define_structure(
+        Symmetry::NonSymmetricComplex,
+        2,
+        2,
+        &[1, 3, 4],
+        &[1, 2, 2],
+        IndexBase::One,
+    )
+    .unwrap();
+    dss.reorder().unwrap();
+    dss.factor_complex(
+        Definite::Indefinite,
+        &[c(2.0, 1.0), c(1.0, -1.0), c(3.0, 2.0)],
+    )
+    .unwrap();
+    // x = [1, i] gives b = [(2+i) + (1-i)i, (3+2i)i] = [3+2i, -2+3i].
+    let mut cur = vec![c(3.0, 2.0), c(-2.0, 3.0)];
+    for step in STEPS {
+        let mut next = vec![c(0.0, 0.0); 2];
+        dss.solve_complex_step(step, &cur, 1, &mut next).unwrap();
+        cur = next;
+    }
+    assert_abs_diff_eq!(cur[0].re, 1.0, epsilon = 1e-10);
+    assert_abs_diff_eq!(cur[0].im, 0.0, epsilon = 1e-10);
+    assert_abs_diff_eq!(cur[1].re, 0.0, epsilon = 1e-10);
+    assert_abs_diff_eq!(cur[1].im, 1.0, epsilon = 1e-10);
+}
+
+/// Both step methods refuse a structure of the other number type. The
+/// structure is defined first, so the refusal comes from the type check.
+#[test]
+fn partial_solves_reject_the_wrong_number_type() {
+    let row_ptr = [1, 2, 3];
+    let col_idx = [1, 2];
+
+    let mut cplx = Dss::<Complex64>::new().unwrap();
+    cplx.define_structure(
+        Symmetry::NonSymmetric,
+        2,
+        2,
+        &row_ptr,
+        &col_idx,
+        IndexBase::One,
+    )
+    .unwrap();
+    let b = [Complex64::new(1.0, 0.0); 2];
+    let mut x = b;
+    let err = cplx
+        .solve_complex_step(SolveStep::Forward, &b, 1, &mut x)
+        .unwrap_err();
+    assert!(err.to_string().contains("real Symmetry"), "{err}");
+
+    let mut real = Dss::<f64>::new().unwrap();
+    real.define_structure(
+        Symmetry::NonSymmetricComplex,
+        2,
+        2,
+        &row_ptr,
+        &col_idx,
+        IndexBase::One,
+    )
+    .unwrap();
+    let b = [1.0_f64; 2];
+    let mut x = b;
+    let err = real
+        .solve_real_step(SolveStep::Forward, &b, 1, &mut x)
+        .unwrap_err();
+    assert!(err.to_string().contains("complex Symmetry"), "{err}");
+
+    let mut short = [0.0_f64; 2];
+    assert!(
+        spd_dss()
+            .solve_real_step(SolveStep::Forward, &[1.0, 2.0, 3.0], 1, &mut short)
+            .is_err()
+    );
 }

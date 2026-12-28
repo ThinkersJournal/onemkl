@@ -5,7 +5,9 @@
 
 use approx::assert_abs_diff_eq;
 
-use onemkl::rng::{BasicRng, MatrixStorage, Stream};
+use onemkl::rng::{
+    Accuracy, BasicRng, GaussianMethod, LognormalMethod, MatrixStorage, PoissonMethod, Stream,
+};
 
 const N: usize = 100_000;
 
@@ -295,4 +297,73 @@ fn family_members_are_distinct_and_bounded() {
         assert!(Stream::family_member(brng, members, 12345).is_err());
     }
     assert!(Stream::family_member(BasicRng::Mcg31, 0, 12345).is_err());
+}
+
+#[test]
+fn method_codes_are_accepted_and_applied() {
+    let new = || Stream::new(BasicRng::Mt19937, 12345).unwrap();
+    let mut default = vec![0.0_f64; N];
+    new().gaussian(&mut default, 1.0, 2.0).unwrap();
+    for method in [
+        GaussianMethod::BoxMuller,
+        GaussianMethod::BoxMuller2,
+        GaussianMethod::Icdf,
+    ] {
+        let mut out = vec![0.0_f64; N];
+        new()
+            .gaussian_with_method(method, &mut out, 1.0, 2.0)
+            .unwrap();
+        assert_abs_diff_eq!(mean_f64(&out), 1.0, epsilon = 0.05);
+        assert_abs_diff_eq!(var_f64(&out), 4.0, epsilon = 0.1);
+        assert_eq!(out == default, method == GaussianMethod::BoxMuller);
+
+        let mut mv = vec![0.0_f64; N];
+        new()
+            .gaussian_mv_with_method(
+                method,
+                &mut mv,
+                2,
+                MatrixStorage::Diagonal,
+                &[1.0, 1.0],
+                &[2.0, 2.0],
+            )
+            .unwrap();
+        assert_abs_diff_eq!(mean_f64(&mv), 1.0, epsilon = 0.05);
+        assert_abs_diff_eq!(var_f64(&mv), 4.0, epsilon = 0.1);
+    }
+
+    // Lognormal(0, 0.25) has mean exp(0.25^2 / 2).
+    for method in [LognormalMethod::BoxMuller2, LognormalMethod::Icdf] {
+        for accuracy in [Accuracy::Standard, Accuracy::Accurate] {
+            let mut out = vec![0.0_f64; N];
+            new()
+                .lognormal_with_method(method, accuracy, &mut out, 0.0, 0.25, 0.0, 1.0)
+                .unwrap();
+            assert_abs_diff_eq!(mean_f64(&out), 0.03125_f64.exp(), epsilon = 0.01);
+        }
+    }
+
+    for method in [PoissonMethod::Ptpe, PoissonMethod::Poisnorm] {
+        let mut out = vec![0_i32; N];
+        new().poisson_with_method(method, &mut out, 30.0).unwrap();
+        let out: Vec<f64> = out.into_iter().map(f64::from).collect();
+        assert_abs_diff_eq!(mean_f64(&out), 30.0, epsilon = 0.2);
+    }
+
+    let a = Accuracy::Accurate;
+    let mut s = new();
+    let mut out = vec![0.0_f64; N];
+    s.uniform_with_accuracy(a, &mut out, 0.0, 1.0).unwrap();
+    assert_abs_diff_eq!(mean_f64(&out), 0.5, epsilon = 0.01);
+    s.exponential_with_accuracy(a, &mut out, 0.0, 2.0).unwrap();
+    assert_abs_diff_eq!(mean_f64(&out), 2.0, epsilon = 0.05);
+    s.weibull_with_accuracy(a, &mut out, 1.0, 0.0, 2.0).unwrap();
+    assert_abs_diff_eq!(mean_f64(&out), 2.0, epsilon = 0.05);
+    s.rayleigh_with_accuracy(a, &mut out, 0.0, 1.0).unwrap();
+    assert!(out.iter().all(|&x| x >= 0.0));
+    s.gamma_with_accuracy(a, &mut out, 3.0, 0.0, 1.0).unwrap();
+    assert_abs_diff_eq!(mean_f64(&out), 3.0, epsilon = 0.05);
+    s.beta_with_accuracy(a, &mut out, 2.0, 2.0, 0.0, 1.0)
+        .unwrap();
+    assert_abs_diff_eq!(mean_f64(&out), 0.5, epsilon = 0.01);
 }

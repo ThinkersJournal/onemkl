@@ -66,7 +66,8 @@ pub enum BasicRng {
     /// Niederreiter low-discrepancy quasi-random sequence. Use with
     /// [`Stream::quasi_random`] to set the dimension.
     Niederreiter,
-    /// Hardware `RDRAND` instruction.
+    /// Hardware `RDRAND` instruction. Non-deterministic: the seed given
+    /// to [`Stream::new`] is ignored.
     Rdrand,
     /// Non-deterministic generator backed by hardware entropy
     /// (`RDRAND`-style). Re-tries up to
@@ -91,7 +92,9 @@ impl BasicRng {
             Self::Wh => sys::VSL_BRNG_WH,
             Self::Sobol => sys::VSL_BRNG_SOBOL,
             Self::Niederreiter => sys::VSL_BRNG_NIEDERR,
-            Self::Rdrand => sys::VSL_BRNG_RDRAND,
+            // `VSL_BRNG_RDRAND` is not a generator id: it is the seed value
+            // that selects the RDRAND source of the non-deterministic BRNG.
+            Self::Rdrand => sys::VSL_BRNG_NONDETERM,
             Self::NonDeterm => sys::VSL_BRNG_NONDETERM,
         };
         v as MKL_INT
@@ -175,9 +178,12 @@ impl Stream {
                 "use Stream::quasi_random for Sobol / Niederreiter",
             ));
         }
+        let seed = match brng {
+            BasicRng::Rdrand => sys::MKL_UINT::from(sys::VSL_BRNG_RDRAND),
+            _ => sys::MKL_UINT::from(seed),
+        };
         let mut handle: VSLStreamStatePtr = ptr::null_mut();
-        let status =
-            unsafe { sys::vslNewStream(&mut handle, brng.as_brng(), sys::MKL_UINT::from(seed)) };
+        let status = unsafe { sys::vslNewStream(&mut handle, brng.as_brng(), seed) };
         check_vsl(status)?;
         Ok(Self { handle })
     }

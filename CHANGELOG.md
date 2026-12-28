@@ -4,6 +4,10 @@ All notable changes to this project are documented in this file. The
 format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## 0.11.2 - 2026-12-28 (allocated by pm-assist; fix, not breaking)
+
+- **rng:** In 0.2.0 to 0.7.1 (all yanked), 0.8.1, 0.8.3, 0.9.0 and 0.9.2, `BasicRng::Rdrand` returned a predictable pseudo-random sequence instead of hardware random numbers; it now uses the hardware source and ignores the seed.
+
 ## 0.11.1 - 2026-12-28 (allocated by pm-assist; additive, not breaking)
 
 - **rng:** `SummaryStats::order_statistics()` returns each variable's observations sorted ascending (`VSL_SS_ORDER_STATS`, `p x n`, same layout as the input). Additive. Measured on oneMKL 2026.2, WSL Linux x86_64 lp64, f64 ONLY (2 variables, 6 observations, 1 new test). UNMEASURED: f32, weights, `NaN` input, ilp64, Windows, macOS.

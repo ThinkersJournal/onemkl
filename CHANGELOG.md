@@ -6,7 +6,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+- **rng:** `Stream::family_member(brng, member, seed)` selects one of the MT2203 (6024) or Wichmann-Hill (273) generators. Additive. Measured on oneMKL 2026.2, WSL Linux x86_64 lp64: members `0`, `1` and the last give different sequences, member `6024` / `273` is rejected. UNMEASURED: statistical independence, other members, ilp64, Windows, macOS.
 - **dss:** `Dss::<Complex64>::solve_complex_conjugate_transpose()` solves `Aᴴ X = B` (`MKL_DSS_CONJUGATE_SOLVE`); it rejects `SolveOptions::transpose`, which did not change the result. Additive. Measured on oneMKL 2026.2, WSL Linux x86_64 lp64, double precision ONLY, one 2x2 non-symmetric complex matrix with 2 right-hand sides (1 new test, which also checks `transpose` gives `Aᵀ` on complex data). UNMEASURED: Hermitian and complex-symmetric structures, Complex32, ilp64, Windows, macOS.
+
+## 0.11.2 - 2026-12-28 (allocated by pm-assist; fix, not breaking)
+
+- **rng:** In 0.2.0 to 0.7.1 (all yanked), 0.8.1, 0.8.3, 0.9.0 and 0.9.2, `BasicRng::Rdrand` returned a predictable pseudo-random sequence instead of hardware random numbers; it now uses the hardware source and ignores the seed.
 
 ## 0.11.1 - 2026-12-28 (allocated by pm-assist; additive, not breaking)
 

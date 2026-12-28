@@ -266,3 +266,33 @@ fn quasi_random_rejects_zero_dimension() {
     let r = Stream::quasi_random(BasicRng::Sobol, 0);
     assert!(r.is_err());
 }
+
+#[test]
+fn rdrand_is_not_a_seeded_sequence() {
+    let draw = |brng| {
+        let mut out = [0.0_f64; 8];
+        let mut s = Stream::new(brng, 12345).unwrap();
+        s.uniform(&mut out, 0.0, 1.0).unwrap();
+        out
+    };
+    let a = draw(BasicRng::Rdrand);
+    assert_ne!(a, draw(BasicRng::Rdrand));
+    assert_ne!(a, draw(BasicRng::Mcg31));
+}
+
+#[test]
+fn family_members_are_distinct_and_bounded() {
+    let draw = |mut s: Stream| {
+        let mut out = [0.0_f64; 8];
+        s.uniform(&mut out, 0.0, 1.0).unwrap();
+        out
+    };
+    for (brng, members) in [(BasicRng::Mt2203, 6024), (BasicRng::Wh, 273)] {
+        let member = |i| draw(Stream::family_member(brng, i, 12345).unwrap());
+        assert_eq!(member(0), draw(Stream::new(brng, 12345).unwrap()));
+        assert_ne!(member(0), member(1));
+        assert_ne!(member(1), member(members - 1));
+        assert!(Stream::family_member(brng, members, 12345).is_err());
+    }
+    assert!(Stream::family_member(BasicRng::Mcg31, 0, 12345).is_err());
+}

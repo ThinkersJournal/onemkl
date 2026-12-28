@@ -66,7 +66,8 @@ pub enum BasicRng {
     /// Niederreiter low-discrepancy quasi-random sequence. Use with
     /// [`Stream::quasi_random`] to set the dimension.
     Niederreiter,
-    /// Hardware `RDRAND` instruction.
+    /// Hardware `RDRAND` instruction. Non-deterministic: the seed given
+    /// to [`Stream::new`] is ignored.
     Rdrand,
     /// Non-deterministic generator backed by hardware entropy
     /// (`RDRAND`-style). Re-tries up to
@@ -91,7 +92,9 @@ impl BasicRng {
             Self::Wh => sys::VSL_BRNG_WH,
             Self::Sobol => sys::VSL_BRNG_SOBOL,
             Self::Niederreiter => sys::VSL_BRNG_NIEDERR,
-            Self::Rdrand => sys::VSL_BRNG_RDRAND,
+            // `VSL_BRNG_RDRAND` is not a generator id: it is the seed value
+            // that selects the RDRAND source of the non-deterministic BRNG.
+            Self::Rdrand => sys::VSL_BRNG_NONDETERM,
             Self::NonDeterm => sys::VSL_BRNG_NONDETERM,
         };
         v as MKL_INT
@@ -175,9 +178,42 @@ impl Stream {
                 "use Stream::quasi_random for Sobol / Niederreiter",
             ));
         }
+        let seed = match brng {
+            BasicRng::Rdrand => sys::MKL_UINT::from(sys::VSL_BRNG_RDRAND),
+            _ => sys::MKL_UINT::from(seed),
+        };
+        Self::with_id(brng.as_brng(), seed)
+    }
+
+    /// Create a stream from one member of a generator family:
+    /// [`BasicRng::Mt2203`] has members `0..6024` and [`BasicRng::Wh`]
+    /// has members `0..273`. Different members give independent
+    /// streams, so each thread or task can take its own. Member 0 is
+    /// the stream [`Self::new`] creates.
+    pub fn family_member(brng: BasicRng, member: u32, seed: u32) -> Result<Self> {
+        let members = match brng {
+            BasicRng::Mt2203 => 6024,
+            BasicRng::Wh => 273,
+            _ => {
+                return Err(Error::InvalidArgument(
+                    "Stream::family_member requires Mt2203 or Wh",
+                ));
+            }
+        };
+        if member >= members {
+            return Err(Error::InvalidArgument(
+                "generator family member out of range",
+            ));
+        }
+        Self::with_id(
+            brng.as_brng() + member as MKL_INT,
+            sys::MKL_UINT::from(seed),
+        )
+    }
+
+    fn with_id(brng: MKL_INT, seed: sys::MKL_UINT) -> Result<Self> {
         let mut handle: VSLStreamStatePtr = ptr::null_mut();
-        let status =
-            unsafe { sys::vslNewStream(&mut handle, brng.as_brng(), sys::MKL_UINT::from(seed)) };
+        let status = unsafe { sys::vslNewStream(&mut handle, brng, seed) };
         check_vsl(status)?;
         Ok(Self { handle })
     }

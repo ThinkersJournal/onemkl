@@ -131,8 +131,8 @@ Move every domain currently at MVP up to Common. Specifically:
   `correlate_1d` free functions); ~~summary statistics
   (mean/variance)~~ (done — `SummaryStats::{mean, variance, min, max,
   sum}`); ~~covariance, correlation~~ (done: `SummaryStats::covariance_correlation`), ~~quantiles~~ (done: `quantiles`, `stream_quantiles`), robust and partial covariance (done); ~~skewness / kurtosis~~ (done: `skewness_kurtosis`); ~~order statistics~~ (done: `order_statistics`); not wrapped: grouped / pooled covariance; ~~MT2203 / Wichmann-Hill
-  family members~~ (done: `Stream::family_member`); abstract and
-  user-registered BRNGs; ~~remaining method codes~~ (done: `*_with_method`,
+  family members~~ (done: `Stream::family_member`); ~~abstract streams~~ (done for f64:
+  `AbstractStream`; f32 / integer not wrapped); user-registered BRNGs; ~~remaining method codes~~ (done: `*_with_method`,
   `*_with_accuracy`).
 - **FFT**: ~~multi-dimensional, real-input variants, configurable
   scaling~~ (done — `complex_nd` / `real_nd` plus `*_with_scales`

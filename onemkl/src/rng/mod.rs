@@ -24,8 +24,11 @@ use onemkl_sys::{self as sys, VSLStreamStatePtr};
 use crate::error::{Error, Result};
 use crate::util::dim_to_mkl_int;
 
+mod abstract_stream;
 pub mod convolution;
 pub mod summary_stats;
+
+pub use abstract_stream::AbstractStream;
 
 /// Basic random number generators supported by oneMKL VSL.
 ///

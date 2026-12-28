@@ -6,7 +6,8 @@
 use approx::assert_abs_diff_eq;
 
 use onemkl::rng::{
-    Accuracy, BasicRng, GaussianMethod, LognormalMethod, MatrixStorage, PoissonMethod, Stream,
+    AbstractStream, Accuracy, BasicRng, GaussianMethod, LognormalMethod, MatrixStorage,
+    PoissonMethod, Stream,
 };
 
 const N: usize = 100_000;
@@ -366,4 +367,52 @@ fn method_codes_are_accepted_and_applied() {
     s.beta_with_accuracy(a, &mut out, 2.0, 2.0, 0.0, 1.0)
         .unwrap();
     assert_abs_diff_eq!(mean_f64(&out), 0.5, epsilon = 0.01);
+}
+
+#[test]
+fn abstract_stream_draws_from_the_closure() {
+    // A counter on a 1/1000 grid, so the output shows what was consumed.
+    let mut i = 0_u32;
+    let mut s = AbstractStream::new(64, 0.0, 1.0, move |out| {
+        for v in out {
+            *v = f64::from(i % 1000) / 1000.0;
+            i += 1;
+        }
+    })
+    .unwrap();
+    let mut out = vec![0.0_f64; 500];
+    for _ in 0..2 {
+        // Longer than the buffer, and the second call carries on.
+        s.uniform(&mut out, 0.0, 1.0).unwrap();
+        for pair in out.windows(2) {
+            assert_abs_diff_eq!((pair[1] - pair[0]).rem_euclid(1.0), 0.001, epsilon = 1e-9);
+        }
+    }
+    assert_abs_diff_eq!(out[0], 0.5, epsilon = 1e-9);
+
+    let mut r = Stream::new(BasicRng::Mt19937, 7).unwrap();
+    let mut s = AbstractStream::new(4096, 0.0, 1.0, move |out| {
+        r.uniform(out, 0.0, 1.0).unwrap();
+    })
+    .unwrap();
+    let mut out = vec![0.0_f64; N];
+    s.gaussian(&mut out, 1.0, 2.0).unwrap();
+    assert_abs_diff_eq!(mean_f64(&out), 1.0, epsilon = 0.05);
+    assert_abs_diff_eq!(var_f64(&out), 4.0, epsilon = 0.1);
+    s.exponential(&mut out, 0.0, 2.0).unwrap();
+    assert_abs_diff_eq!(mean_f64(&out), 2.0, epsilon = 0.05);
+
+    assert!(AbstractStream::new(0, 0.0, 1.0, |_| {}).is_err());
+    assert!(AbstractStream::new(8, 1.0, 1.0, |_| {}).is_err());
+}
+
+#[test]
+fn abstract_stream_resumes_a_panic_from_the_closure() {
+    let mut s = AbstractStream::new(16, 0.0, 1.0, |_| panic!("source failed")).unwrap();
+    let mut out = [0.0_f64; 32];
+    let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        s.uniform(&mut out, 0.0, 1.0)
+    }));
+    let payload = caught.expect_err("the panic must reach the caller");
+    assert_eq!(payload.downcast_ref::<&str>(), Some(&"source failed"));
 }

@@ -109,7 +109,7 @@ Move every domain currently at MVP up to Common. Specifically:
   state-managed wrapper and Schur fix remain as polish.
 - **DSS**: ~~complex matrices, statistics readout~~ (done — complex
   factor/solve already covered, plus `factor_time` / `peak_memory_kb`
-  / `determinant` / `inertia` etc.); ~~ordering choice, user permutation, refinement flag, transpose solve~~ (done: `Ordering`, `reorder_with`, `SolveOptions`); not wrapped: forward / diagonal / backward / conjugate partial solves, out-of-core, message levels.
+  / `determinant` / `inertia` etc.); ~~ordering choice, user permutation, refinement flag, transpose solve~~ (done: `Ordering`, `reorder_with`, `SolveOptions`); ~~forward / diagonal / backward partial solves~~ (done: `SolveStep`); not wrapped: the conjugate solve flag, out-of-core, message levels.
 - **ISS**: ~~expose `?cg_get`/`?fgmres_get` reasoning codes; full RCI
   surface for users who want to drive their own loop~~ (done —
   `IssResult` plus `CgSession` / `FgmresSession` with `step` →

@@ -396,3 +396,24 @@ fn order_statistics_sort_each_variable_separately() {
     assert_abs_diff_eq!(mean[0], 19.0 / 6.0, epsilon = 1e-12);
     assert_eq!(data[0], 5.0);
 }
+
+#[test]
+fn skewness_and_kurtosis_are_per_variable() {
+    // Variable 0 then variable 1, five observations each.
+    let data = [1.0_f64, 2.0, 3.0, 4.0, 10.0, -8.0, 1.0, 2.0, 3.0, 4.0];
+    let mut ss = SummaryStats::<f64>::new(&data, 2, 5).unwrap();
+    let r = ss.skewness_kurtosis().unwrap();
+    assert_eq!(r.skewness.len(), 2);
+    assert_eq!(r.kurtosis.len(), 2);
+    for (i, v) in data.chunks(5).enumerate() {
+        let mean = v.iter().sum::<f64>() / 5.0;
+        let central = |k: i32| v.iter().map(|x| (x - mean).powi(k)).sum::<f64>() / 5.0;
+        let var = central(2) * 5.0 / 4.0;
+        assert_abs_diff_eq!(r.skewness[i], central(3) / var.powf(1.5), epsilon = 1e-10);
+        assert_abs_diff_eq!(
+            r.kurtosis[i],
+            central(4) / (var * var) - 3.0,
+            epsilon = 1e-10
+        );
+    }
+}

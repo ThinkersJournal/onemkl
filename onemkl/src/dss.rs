@@ -137,7 +137,15 @@ impl SolveOptions {
 /// [`Dss::solve_complex_step`].
 ///
 /// Running `Forward`, `Diagonal` and `Backward` in that order, each one
-/// taking the previous output as its right-hand side, solves `A X = B`.
+/// taking the previous output as its right-hand side, matched the full solve
+/// of `A X = B` on the small matrices in `tests/dss.rs` (oneMKL 2026.2).
+/// What one stage returns on its own depends on the factorization oneMKL
+/// chose; see the oneMKL DSS reference.
+///
+/// The steps can be less accurate than [`Dss::solve_real`]: for a symmetric
+/// indefinite matrix with a zero diagonal (3x3) the composed result was off
+/// by about `1.2e-7` while the full solve was accurate to rounding. Check the
+/// residual if the matrix may need pivoting.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum SolveStep {
     /// `MKL_DSS_FORWARD_SOLVE`.

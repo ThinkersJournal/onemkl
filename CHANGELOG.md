@@ -4,7 +4,7 @@ All notable changes to this project are documented in this file. The
 format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
-## Unreleased (version to be allocated by pm-assist; additive, not breaking)
+## 0.11.1 - 2026-12-28 (allocated by pm-assist; additive, not breaking)
 
 - **rng:** `SummaryStats::order_statistics()` returns each variable's observations sorted ascending (`VSL_SS_ORDER_STATS`, `p x n`, same layout as the input). Additive. Measured on oneMKL 2026.2, WSL Linux x86_64 lp64, f64 ONLY (2 variables, 6 observations, 1 new test). UNMEASURED: f32, weights, `NaN` input, ilp64, Windows, macOS.
 - **rng:** `SummaryStats::skewness_kurtosis()` returns `SkewKurt { skewness, kurtosis }` per variable (`VSL_SS_SKEWNESS` / `VSL_SS_KURTOSIS`); the wrapper registers the raw and central moment buffers oneMKL needs and discards them. Additive. Measured on oneMKL 2026.2, WSL Linux x86_64 lp64, f64 ONLY, one variable `[1, 2, 3, 4, 10]` (1 new test in `rng_summary_stats`): skewness = `m3 / s^3` = 0.8145870119269027 and kurtosis = `m4 / s^4 - 3` = -1.2156799999999988 (excess kurtosis), where `m3`, `m4` are central moments divided by `n` and `s^2` is the `n - 1` variance. UNMEASURED: f32, weights, several variables, constant data (zero variance), ilp64, Windows, macOS.

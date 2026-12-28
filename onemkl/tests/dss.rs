@@ -408,3 +408,60 @@ fn partial_solves_reject_the_wrong_number_type() {
             .is_err()
     );
 }
+
+#[test]
+fn complex_transpose_and_conjugate_transpose_solves() {
+    let c = Complex64::new;
+    // A = [[2+i, 1-i], [0, 3+2i]], x = [1, i] and [i, 1] (column-major).
+    let mut dss = Dss::<Complex64>::new().unwrap();
+    dss.define_structure(
+        Symmetry::NonSymmetricComplex,
+        2,
+        2,
+        &[1, 3, 4],
+        &[1, 2, 2],
+        IndexBase::One,
+    )
+    .unwrap();
+    dss.reorder().unwrap();
+    dss.factor_complex(
+        Definite::Indefinite,
+        &[c(2.0, 1.0), c(1.0, -1.0), c(3.0, 2.0)],
+    )
+    .unwrap();
+    let want = [c(1.0, 0.0), c(0.0, 1.0), c(0.0, 1.0), c(1.0, 0.0)];
+    let check = |x: &[Complex64]| {
+        for (got, want) in x.iter().zip(&want) {
+            assert_abs_diff_eq!(got.re, want.re, epsilon = 1e-10);
+            assert_abs_diff_eq!(got.im, want.im, epsilon = 1e-10);
+        }
+    };
+    let transposed = SolveOptions {
+        transpose: true,
+        ..Default::default()
+    };
+    let mut x = [c(0.0, 0.0); 4];
+
+    // A^T x
+    let b = [c(2.0, 1.0), c(-1.0, 2.0), c(-1.0, 2.0), c(4.0, 3.0)];
+    dss.solve_complex_with(transposed, &b, 2, &mut x).unwrap();
+    check(&x);
+
+    // A^H x
+    let b = [c(2.0, -1.0), c(3.0, 4.0), c(1.0, 2.0), c(2.0, -1.0)];
+    for refinement in [None, Some(true), Some(false)] {
+        let options = SolveOptions {
+            refinement,
+            ..Default::default()
+        };
+        x = [c(0.0, 0.0); 4];
+        dss.solve_complex_conjugate_transpose(options, &b, 2, &mut x)
+            .unwrap();
+        check(&x);
+    }
+
+    let err = dss
+        .solve_complex_conjugate_transpose(transposed, &b, 2, &mut x)
+        .unwrap_err();
+    assert!(err.to_string().contains("transpose"), "{err}");
+}

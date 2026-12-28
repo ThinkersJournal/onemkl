@@ -4,6 +4,10 @@ All notable changes to this project are documented in this file. The
 format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+- **dss:** `Dss::<Complex64>::solve_complex_conjugate_transpose()` solves `Aᴴ X = B` (`MKL_DSS_CONJUGATE_SOLVE`); it rejects `SolveOptions::transpose`, which did not change the result. Additive. Measured on oneMKL 2026.2, WSL Linux x86_64 lp64, double precision ONLY, one 2x2 non-symmetric complex matrix with 2 right-hand sides (1 new test, which also checks `transpose` gives `Aᵀ` on complex data). UNMEASURED: Hermitian and complex-symmetric structures, Complex32, ilp64, Windows, macOS.
+
 ## 0.11.1 - 2026-12-28 (allocated by pm-assist; additive, not breaking)
 
 - **rng:** `SummaryStats::order_statistics()` returns each variable's observations sorted ascending (`VSL_SS_ORDER_STATS`, `p x n`, same layout as the input). Additive. Measured on oneMKL 2026.2, WSL Linux x86_64 lp64, f64 ONLY (2 variables, 6 observations, 1 new test). UNMEASURED: f32, weights, `NaN` input, ilp64, Windows, macOS.

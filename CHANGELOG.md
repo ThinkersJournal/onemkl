@@ -4,7 +4,7 @@ All notable changes to this project are documented in this file. The
 format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
-## Unreleased
+## 0.11.3 - 2026-12-29 (allocated by pm-assist; additive, not breaking)
 
 - **rng:** `AbstractStream::new(buffer_len, a, b, refill)` draws `uniform`, `gaussian` and `exponential` samples (f64) from numbers a closure supplies (`vsldNewAbstractStream`); a panic in the closure reaches the caller. Additive. Measured on oneMKL 2026.2, WSL Linux x86_64 lp64 (2 new tests): a 64-element buffer is refilled and consumed in order across two 500-sample `uniform` calls, `gaussian` and `exponential` give plausible moments, and a panic is resumed. UNMEASURED: other distributions, f32 and integer abstract streams (not wrapped), skip-ahead / leapfrog (not exposed), ilp64, Windows, macOS.
 - **rng:** choose the generation method: `Stream::{gaussian,gaussian_mv}_with_method` (`GaussianMethod`: Box-Muller, Box-Muller 2, ICDF), `lognormal_with_method` (`LognormalMethod`, `Accuracy`), `poisson_with_method` (`PoissonMethod`: PTPE, POISNORM) and `{uniform,exponential,weibull,rayleigh,gamma,beta}_with_accuracy`. The existing methods are unchanged (they still pass method `0`). Additive. Measured on oneMKL 2026.2, WSL Linux x86_64 lp64 (1 new test): every variant is accepted for f64 and gives a plausible mean; only the Gaussian variants are checked to differ (or not) from the default. UNMEASURED: f32, whether `Accurate` or the other methods change any output, quasi-random streams, ilp64, Windows, macOS.

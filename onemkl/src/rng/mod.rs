@@ -24,8 +24,11 @@ use onemkl_sys::{self as sys, VSLStreamStatePtr};
 use crate::error::{Error, Result};
 use crate::util::dim_to_mkl_int;
 
+mod abstract_stream;
 pub mod convolution;
 pub mod summary_stats;
+
+pub use abstract_stream::AbstractStream;
 
 /// Basic random number generators supported by oneMKL VSL.
 ///
@@ -149,6 +152,82 @@ impl MatrixStorage {
     }
 }
 
+/// Transformation used by the Gaussian generators.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub enum GaussianMethod {
+    /// Box-Muller, one output per pair of uniforms. What
+    /// [`Stream::gaussian`] uses.
+    #[default]
+    BoxMuller,
+    /// Box-Muller producing both outputs of each pair.
+    BoxMuller2,
+    /// Inverse cumulative distribution function: one uniform per output,
+    /// so it keeps the structure of quasi-random streams.
+    Icdf,
+}
+
+impl GaussianMethod {
+    fn code(self) -> MKL_INT {
+        let v = match self {
+            Self::BoxMuller => sys::VSL_RNG_METHOD_GAUSSIAN_BOXMULLER,
+            Self::BoxMuller2 => sys::VSL_RNG_METHOD_GAUSSIAN_BOXMULLER2,
+            Self::Icdf => sys::VSL_RNG_METHOD_GAUSSIAN_ICDF,
+        };
+        v as MKL_INT
+    }
+
+    fn mv_code(self) -> MKL_INT {
+        let v = match self {
+            Self::BoxMuller => sys::VSL_RNG_METHOD_GAUSSIANMV_BOXMULLER,
+            Self::BoxMuller2 => sys::VSL_RNG_METHOD_GAUSSIANMV_BOXMULLER2,
+            Self::Icdf => sys::VSL_RNG_METHOD_GAUSSIANMV_ICDF,
+        };
+        v as MKL_INT
+    }
+}
+
+/// Transformation used by the lognormal generator.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub enum LognormalMethod {
+    /// Box-Muller. What [`Stream::lognormal`] uses.
+    #[default]
+    BoxMuller2,
+    /// Inverse cumulative distribution function.
+    Icdf,
+}
+
+/// Algorithm used by the Poisson generator.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub enum PoissonMethod {
+    /// Table-lookup / acceptance (PTPE). What [`Stream::poisson`] uses.
+    #[default]
+    Ptpe,
+    /// Through a Gaussian approximation for large `lambda`.
+    Poisnorm,
+}
+
+/// oneMKL's accuracy flag (`VSL_RNG_METHOD_ACCURACY_FLAG`) for the
+/// continuous generators that have one.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub enum Accuracy {
+    /// The default, faster method.
+    #[default]
+    Standard,
+    /// Keeps results within the distribution's definitional range at
+    /// some cost in speed.
+    Accurate,
+}
+
+impl Accuracy {
+    fn apply(self, method: u32) -> MKL_INT {
+        let flag = match self {
+            Self::Standard => 0,
+            Self::Accurate => sys::VSL_RNG_METHOD_ACCURACY_FLAG,
+        };
+        (method | flag) as MKL_INT
+    }
+}
+
 /// An owned VSL stream. Release the underlying generator state on
 /// drop.
 ///
@@ -182,8 +261,38 @@ impl Stream {
             BasicRng::Rdrand => sys::MKL_UINT::from(sys::VSL_BRNG_RDRAND),
             _ => sys::MKL_UINT::from(seed),
         };
+        Self::with_id(brng.as_brng(), seed)
+    }
+
+    /// Create a stream from one member of a generator family:
+    /// [`BasicRng::Mt2203`] has members `0..6024` and [`BasicRng::Wh`]
+    /// has members `0..273`. Different members give independent
+    /// streams, so each thread or task can take its own. Member 0 is
+    /// the stream [`Self::new`] creates.
+    pub fn family_member(brng: BasicRng, member: u32, seed: u32) -> Result<Self> {
+        let members = match brng {
+            BasicRng::Mt2203 => 6024,
+            BasicRng::Wh => 273,
+            _ => {
+                return Err(Error::InvalidArgument(
+                    "Stream::family_member requires Mt2203 or Wh",
+                ));
+            }
+        };
+        if member >= members {
+            return Err(Error::InvalidArgument(
+                "generator family member out of range",
+            ));
+        }
+        Self::with_id(
+            brng.as_brng() + member as MKL_INT,
+            sys::MKL_UINT::from(seed),
+        )
+    }
+
+    fn with_id(brng: MKL_INT, seed: sys::MKL_UINT) -> Result<Self> {
         let mut handle: VSLStreamStatePtr = ptr::null_mut();
-        let status = unsafe { sys::vslNewStream(&mut handle, brng.as_brng(), seed) };
+        let status = unsafe { sys::vslNewStream(&mut handle, brng, seed) };
         check_vsl(status)?;
         Ok(Self { handle })
     }
@@ -255,15 +364,48 @@ impl Stream {
 
     /// Fill `out` with samples uniformly distributed on `[a, b)`.
     pub fn uniform<T: RngFloat>(&mut self, out: &mut [T], a: T, b: T) -> Result<()> {
+        self.uniform_with_accuracy(Accuracy::Standard, out, a, b)
+    }
+
+    /// [`Self::uniform`] with a chosen [`Accuracy`].
+    pub fn uniform_with_accuracy<T: RngFloat>(
+        &mut self,
+        accuracy: Accuracy,
+        out: &mut [T],
+        a: T,
+        b: T,
+    ) -> Result<()> {
         let n = dim_to_mkl_int(out.len())?;
-        let status = unsafe { T::rng_uniform(0, self.handle, n, out.as_mut_ptr(), a, b) };
+        let status = unsafe {
+            T::rng_uniform(
+                accuracy.apply(sys::VSL_RNG_METHOD_UNIFORM_STD),
+                self.handle,
+                n,
+                out.as_mut_ptr(),
+                a,
+                b,
+            )
+        };
         check_vsl(status)
     }
 
     /// Fill `out` with samples from `Normal(mean, sigma)`.
     pub fn gaussian<T: RngFloat>(&mut self, out: &mut [T], mean: T, sigma: T) -> Result<()> {
+        self.gaussian_with_method(GaussianMethod::BoxMuller, out, mean, sigma)
+    }
+
+    /// [`Self::gaussian`] with a chosen [`GaussianMethod`].
+    pub fn gaussian_with_method<T: RngFloat>(
+        &mut self,
+        method: GaussianMethod,
+        out: &mut [T],
+        mean: T,
+        sigma: T,
+    ) -> Result<()> {
         let n = dim_to_mkl_int(out.len())?;
-        let status = unsafe { T::rng_gaussian(0, self.handle, n, out.as_mut_ptr(), mean, sigma) };
+        let status = unsafe {
+            T::rng_gaussian(method.code(), self.handle, n, out.as_mut_ptr(), mean, sigma)
+        };
         check_vsl(status)
     }
 
@@ -276,9 +418,28 @@ impl Stream {
         displacement: T,
         beta: T,
     ) -> Result<()> {
+        self.exponential_with_accuracy(Accuracy::Standard, out, displacement, beta)
+    }
+
+    /// [`Self::exponential`] with a chosen [`Accuracy`].
+    pub fn exponential_with_accuracy<T: RngFloat>(
+        &mut self,
+        accuracy: Accuracy,
+        out: &mut [T],
+        displacement: T,
+        beta: T,
+    ) -> Result<()> {
         let n = dim_to_mkl_int(out.len())?;
-        let status =
-            unsafe { T::rng_exponential(0, self.handle, n, out.as_mut_ptr(), displacement, beta) };
+        let status = unsafe {
+            T::rng_exponential(
+                accuracy.apply(sys::VSL_RNG_METHOD_EXPONENTIAL_ICDF),
+                self.handle,
+                n,
+                out.as_mut_ptr(),
+                displacement,
+                beta,
+            )
+        };
         check_vsl(status)
     }
 
@@ -293,10 +454,33 @@ impl Stream {
         displacement: T,
         scale: T,
     ) -> Result<()> {
+        self.lognormal_with_method(
+            LognormalMethod::BoxMuller2,
+            Accuracy::Standard,
+            out,
+            mean,
+            sigma,
+            displacement,
+            scale,
+        )
+    }
+
+    /// [`Self::lognormal`] with a chosen [`LognormalMethod`] and [`Accuracy`].
+    #[allow(clippy::too_many_arguments)]
+    pub fn lognormal_with_method<T: RngFloat>(
+        &mut self,
+        method: LognormalMethod,
+        accuracy: Accuracy,
+        out: &mut [T],
+        mean: T,
+        sigma: T,
+        displacement: T,
+        scale: T,
+    ) -> Result<()> {
         let n = dim_to_mkl_int(out.len())?;
         let status = unsafe {
             T::rng_lognormal(
-                0,
+                accuracy.apply(method as u32),
                 self.handle,
                 n,
                 out.as_mut_ptr(),
@@ -325,10 +509,22 @@ impl Stream {
         displacement: T,
         beta: T,
     ) -> Result<()> {
+        self.weibull_with_accuracy(Accuracy::Standard, out, alpha, displacement, beta)
+    }
+
+    /// [`Self::weibull`] with a chosen [`Accuracy`].
+    pub fn weibull_with_accuracy<T: RngFloat>(
+        &mut self,
+        accuracy: Accuracy,
+        out: &mut [T],
+        alpha: T,
+        displacement: T,
+        beta: T,
+    ) -> Result<()> {
         let n = dim_to_mkl_int(out.len())?;
         let status = unsafe {
             T::rng_weibull(
-                0,
+                accuracy.apply(sys::VSL_RNG_METHOD_WEIBULL_ICDF),
                 self.handle,
                 n,
                 out.as_mut_ptr(),
@@ -348,10 +544,22 @@ impl Stream {
         displacement: T,
         beta: T,
     ) -> Result<()> {
+        self.gamma_with_accuracy(Accuracy::Standard, out, alpha, displacement, beta)
+    }
+
+    /// [`Self::gamma`] with a chosen [`Accuracy`].
+    pub fn gamma_with_accuracy<T: RngFloat>(
+        &mut self,
+        accuracy: Accuracy,
+        out: &mut [T],
+        alpha: T,
+        displacement: T,
+        beta: T,
+    ) -> Result<()> {
         let n = dim_to_mkl_int(out.len())?;
         let status = unsafe {
             T::rng_gamma(
-                0,
+                accuracy.apply(sys::VSL_RNG_METHOD_GAMMA_GNORM),
                 self.handle,
                 n,
                 out.as_mut_ptr(),
@@ -372,10 +580,23 @@ impl Stream {
         displacement: T,
         scale: T,
     ) -> Result<()> {
+        self.beta_with_accuracy(Accuracy::Standard, out, p, q, displacement, scale)
+    }
+
+    /// [`Self::beta`] with a chosen [`Accuracy`].
+    pub fn beta_with_accuracy<T: RngFloat>(
+        &mut self,
+        accuracy: Accuracy,
+        out: &mut [T],
+        p: T,
+        q: T,
+        displacement: T,
+        scale: T,
+    ) -> Result<()> {
         let n = dim_to_mkl_int(out.len())?;
         let status = unsafe {
             T::rng_beta(
-                0,
+                accuracy.apply(sys::VSL_RNG_METHOD_BETA_CJA),
                 self.handle,
                 n,
                 out.as_mut_ptr(),
@@ -421,9 +642,28 @@ impl Stream {
         displacement: T,
         scale: T,
     ) -> Result<()> {
+        self.rayleigh_with_accuracy(Accuracy::Standard, out, displacement, scale)
+    }
+
+    /// [`Self::rayleigh`] with a chosen [`Accuracy`].
+    pub fn rayleigh_with_accuracy<T: RngFloat>(
+        &mut self,
+        accuracy: Accuracy,
+        out: &mut [T],
+        displacement: T,
+        scale: T,
+    ) -> Result<()> {
         let n = dim_to_mkl_int(out.len())?;
-        let status =
-            unsafe { T::rng_rayleigh(0, self.handle, n, out.as_mut_ptr(), displacement, scale) };
+        let status = unsafe {
+            T::rng_rayleigh(
+                accuracy.apply(sys::VSL_RNG_METHOD_RAYLEIGH_ICDF),
+                self.handle,
+                n,
+                out.as_mut_ptr(),
+                displacement,
+                scale,
+            )
+        };
         check_vsl(status)
     }
 
@@ -458,6 +698,26 @@ impl Stream {
         mean: &[T],
         cov_factor: &[T],
     ) -> Result<()> {
+        self.gaussian_mv_with_method(
+            GaussianMethod::BoxMuller,
+            out,
+            dimen,
+            storage,
+            mean,
+            cov_factor,
+        )
+    }
+
+    /// [`Self::gaussian_mv`] with a chosen [`GaussianMethod`].
+    pub fn gaussian_mv_with_method<T: RngFloat>(
+        &mut self,
+        method: GaussianMethod,
+        out: &mut [T],
+        dimen: usize,
+        storage: MatrixStorage,
+        mean: &[T],
+        cov_factor: &[T],
+    ) -> Result<()> {
         if dimen == 0 {
             return Err(Error::InvalidArgument("dimen must be >= 1"));
         }
@@ -478,7 +738,7 @@ impl Stream {
         let dimen_i = dim_to_mkl_int(dimen)?;
         let status = unsafe {
             T::rng_gaussian_mv(
-                0,
+                method.mv_code(),
                 self.handle,
                 n_samples,
                 out.as_mut_ptr(),
@@ -611,8 +871,20 @@ impl Stream {
 
     /// Fill `out` with `Poisson(lambda)` samples.
     pub fn poisson(&mut self, out: &mut [i32], lambda: f64) -> Result<()> {
+        self.poisson_with_method(PoissonMethod::Ptpe, out, lambda)
+    }
+
+    /// [`Self::poisson`] with a chosen [`PoissonMethod`].
+    pub fn poisson_with_method(
+        &mut self,
+        method: PoissonMethod,
+        out: &mut [i32],
+        lambda: f64,
+    ) -> Result<()> {
         let n = dim_to_mkl_int(out.len())?;
-        let status = unsafe { sys::viRngPoisson(0, self.handle, n, out.as_mut_ptr(), lambda) };
+        let status = unsafe {
+            sys::viRngPoisson(method as MKL_INT, self.handle, n, out.as_mut_ptr(), lambda)
+        };
         check_vsl(status)
     }
 

@@ -557,6 +557,42 @@ impl Dss<Complex64> {
         check_dss(status)
     }
 
+    /// Solve `Aᴴ X = B`, with `Aᴴ` the conjugate transpose of the factored
+    /// matrix (`MKL_DSS_CONJUGATE_SOLVE`).
+    ///
+    /// `options.transpose` must be `false`: oneMKL 2026.2 returned the same
+    /// `Aᴴ` solution with and without it, so it is rejected, not ignored.
+    pub fn solve_complex_conjugate_transpose(
+        &mut self,
+        options: SolveOptions,
+        b: &[Complex64],
+        nrhs: MKL_INT,
+        x: &mut [Complex64],
+    ) -> Result<()> {
+        self.check_solve(b.len(), x.len(), nrhs)?;
+        if !self.complex {
+            return Err(Error::InvalidArgument(
+                "solve_complex_conjugate_transpose on a structure defined with a real Symmetry",
+            ));
+        }
+        if options.transpose {
+            return Err(Error::InvalidArgument(
+                "solve_complex_conjugate_transpose does not take SolveOptions::transpose",
+            ));
+        }
+        let opt = options.as_opt() | sys::MKL_DSS_CONJUGATE_SOLVE as MKL_INT;
+        let status = unsafe {
+            sys::dss_solve_complex_(
+                &mut self.handle,
+                &opt,
+                b.as_ptr().cast(),
+                &nrhs,
+                x.as_mut_ptr().cast(),
+            )
+        };
+        check_dss(status)
+    }
+
     /// Run one [`SolveStep`] of the solve for complex `B`.
     pub fn solve_complex_step(
         &mut self,
